@@ -1,6 +1,6 @@
 # Eurasia snapshot format
 
-**Status:** Draft, format version 9. Written before the code (implementation
+**Status:** Draft, format version 10. Written before the code (implementation
 plan M0); the packager (Newspeak) and `eurasia-snapshot` (Rust) are tested
 against each other.
 
@@ -39,7 +39,7 @@ order. A version 9 reader still reads version 8 (section 9).
 | Field | Type | Meaning |
 |---|---|---|
 | magic | `bytes(4)` | `EURA` (0x45 0x55 0x52 0x41) |
-| format version | `u16` | This document: 9 (2026-11-23: version 9 hash numbers in place of sequence numbers, the hash counters, canonical node order and optional sections; 2026-11-19: version 8 a promise record's waiters and queue, and a detached activation's temps, as Arrays, for the arena heap; 2026-11-17: version 2 gave mixins the class-side mixin field, version 3 the value flag bits and the Value role; 2026-11-18: version 4 far references, promise records, the shared bit and roles 35–37; version 5 the simulation-root bit and roles 38–39; version 6 checkpoints: the machine section, live and detached activations, and role 40; version 7 roles 41 and 42, incarnation and lineage) |
+| format version | `u16` | This document: 10 (2026-12-02: version 10 the program's clock in the machine section; 2026-11-23: version 9 hash numbers in place of sequence numbers, the hash counters, canonical node order and optional sections; 2026-11-19: version 8 a promise record's waiters and queue, and a detached activation's temps, as Arrays, for the arena heap; 2026-11-17: version 2 gave mixins the class-side mixin field, version 3 the value flag bits and the Value role; 2026-11-18: version 4 far references, promise records, the shared bit and roles 35–37; version 5 the simulation-root bit and roles 38–39; version 6 checkpoints: the machine section, live and detached activations, and role 40; version 7 roles 41 and 42, incarnation and lineage) |
 | kernel version | `u16` | Must equal the VM's `KERNEL_VERSION` |
 | bytecode version | `u16` | Must equal the VM's `BYTECODE_VERSION` |
 | word size | `u8` | Always 64 |
@@ -124,7 +124,20 @@ edges; a flag is a `u8` 0 or 1, and an optional value is a flag then, if
   checkpoint policy (allocations, 0 for none) and the allocation counter at
   the last checkpoint;
 - the timer a turn ended with (optional `uv`), and whether the image runs a
-  message loop (flag).
+  message loop (flag);
+- since version 10, the program's clock: the latest monotonic time the
+  program has read (`uv`) and the shift from the host's clock to the
+  program's (`sv`; program time is host time plus the shift).
+
+**The clock across a restore.** Timers are due at times of the program's
+clock. Restored into a new host, whose clock starts where it likes, the VM
+sets the shift so that the new host's first reading is the saved latest
+time: time goes on from where the image was taken, and a pending timer
+comes due after the delay it had left. A replay resumes the checkpoint
+itself and keeps its shift. A version 9 or older checkpoint has no clock;
+its reader takes its earliest pending wakeup (0 if none) as the latest time
+and 0 as the shift, so restored into a new host that timer comes due at
+once.
 
 A checkpoint's heap holds everything the VM's roots reach weakly or
 strongly: a weak reference is cleared only at a **clearing point**
@@ -264,7 +277,7 @@ every kind and flag is known; method headers are consistent with their kind;
 every role is present. Bytecode is checked when a method is first run, not at
 load.
 
-## 9. Reading version 8
+## 9. Reading versions 8 and 9
 
 A version 8 file has no hash counters in its header and no optional
 sections, and each node record starts with a **sequence delta** in place of
@@ -275,3 +288,6 @@ order across all sections, and each object's sequence number becomes its
 hash number, so identity hashes, and the collections built on them, are
 unchanged. The Newspeak packager (`EurasiaPackager.ns`) still writes
 version 8.
+
+Version 9 differs from version 10 only in its machine section, which ends
+before the clock (section 4).

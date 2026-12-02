@@ -80,4 +80,6 @@ pub struct MachineState {
     pub checkpoint_every: u64,
     /// The allocation counter at the last checkpoint.
     pub last_checkpoint: u64,
+    /// The program's clock ([`crate::host::Clock`]).
+    pub clock: crate::host::Clock,
 }

@@ -113,6 +113,48 @@ pub struct Clearing {
 /// mourned.
 pub const MOURNED: u32 = u32::MAX;
 
+/// The program's monotonic clock (`vm monotonicNanos`, and the timers the
+/// program sets by it): the host's clock, shifted so that time goes on
+/// across a restore into a new host, whose clock starts where it likes.
+/// A checkpoint saves the shift and the last reading the program has seen;
+/// a restore into a new host ([`crate::Vm::restored_into_new_host`]) sets
+/// the shift so that the new host's first reading is that last one. Pending
+/// timers then come due after the delays they had left. Until a restore the
+/// shift is 0, so a recording logs what the program read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Clock {
+    /// Program time minus host time, in nanoseconds.
+    pub shift: i64,
+    /// The latest program time the VM has read (0: none yet).
+    pub last: u64,
+}
+
+impl Clock {
+    /// Program time for host time `host`.
+    pub fn program(&self, host: u64) -> u64 {
+        (i128::from(host) + i128::from(self.shift)).clamp(0, i128::from(u64::MAX)) as u64
+    }
+
+    /// Host time for program time `program` (a wakeup handed to the host).
+    pub fn host(&self, program: u64) -> u64 {
+        (i128::from(program) - i128::from(self.shift)).clamp(0, i128::from(u64::MAX)) as u64
+    }
+
+    /// Reads the clock: the host's, in program time.
+    pub fn now(&mut self, host: &mut dyn Host) -> u64 {
+        let t = self.program(host.monotonic_nanos());
+        self.last = self.last.max(t);
+        t
+    }
+
+    /// In a new host: from its reading `host` on, program time goes on from
+    /// [`Clock::last`].
+    pub fn restart(&mut self, host: u64) {
+        let shift = i128::from(self.last) - i128::from(host);
+        self.shift = shift.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
+    }
+}
+
 /// The services a host provides to the VM.
 pub trait Host {
     /// Output (`vm print:`): send a line of text to the host's console.
@@ -245,5 +287,34 @@ pub trait Host {
     fn read_file(&mut self, path: &str) -> Result<alloc::vec::Vec<u8>, alloc::string::String> {
         let _ = path;
         Err(alloc::string::String::from("this host has no files"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Clock;
+
+    #[test]
+    fn a_restarted_clock_goes_on_from_its_last_reading() {
+        // An image saved after an hour, restored into a host whose clock
+        // starts at 5 ms: program time goes on from the hour, and a wakeup
+        // 200 ms after it is 200 ms after the new host's start.
+        let hour = 3_600_000_000_000;
+        let mut clock = Clock {
+            shift: 0,
+            last: hour,
+        };
+        clock.restart(5_000_000);
+        assert_eq!(clock.program(5_000_000), hour);
+        assert_eq!(clock.host(hour + 200_000_000), 205_000_000);
+        // A host whose clock is ahead of the saved one: the shift is negative.
+        let mut clock = Clock {
+            shift: 0,
+            last: 1_000,
+        };
+        clock.restart(hour);
+        assert_eq!(clock.shift, 1_000 - hour as i64);
+        assert_eq!(clock.program(hour + 10), 1_010);
+        assert_eq!(clock.host(1_010), hour + 10);
     }
 }

@@ -786,6 +786,8 @@ pub struct NativeContext<'a> {
     pub roles: &'a Roles,
     /// The host.
     pub host: &'a mut dyn Host,
+    /// The program's clock.
+    pub clock: &'a mut crate::host::Clock,
     /// The running actor's heap, where allocations go.
     pub space: Space,
 }
@@ -2460,7 +2462,7 @@ pub fn invoke(
             None => Outcome::Fail(Reason::WrongKind(1)),
         },
         Native::VmMonotonicNanos => {
-            let t = ctx.host.monotonic_nanos();
+            let t = ctx.clock.now(ctx.host);
             Outcome::Answer(ctx.integer(BigInt::from_i128(i128::from(t))))
         }
         Native::ObjectPerformWithArguments => {

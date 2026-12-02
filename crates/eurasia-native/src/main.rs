@@ -63,9 +63,6 @@ use eurasia_snapshot::{FORMAT_VERSION, read_checkpoint, write_image};
 /// source.
 struct CommandLineHost {
     start: Instant,
-    /// The monotonic clock's reading at `start`: 0, but for a VM gone live
-    /// from a replay, the last reading the replay gave.
-    origin: u64,
 }
 
 impl Host for CommandLineHost {
@@ -76,8 +73,7 @@ impl Host for CommandLineHost {
     }
 
     fn monotonic_nanos(&mut self) -> u64 {
-        let elapsed = u64::try_from(self.start.elapsed().as_nanos()).unwrap_or(u64::MAX);
-        self.origin.saturating_add(elapsed)
+        u64::try_from(self.start.elapsed().as_nanos()).unwrap_or(u64::MAX)
     }
 
     fn utc_nanos(&mut self) -> i64 {
@@ -189,7 +185,6 @@ fn gc_stress() -> Option<u64> {
 fn new_host() -> CommandLineHost {
     CommandLineHost {
         start: Instant::now(),
-        origin: 0,
     }
 }
 
@@ -527,15 +522,14 @@ fn replay_log(args: &[String]) -> Result<ExitCode, ExitCode> {
     if !options.live {
         return Ok(ExitCode::SUCCESS);
     }
-    // Live: restored into this host, as `eurasia FILE` would, its clock
-    // going on from the last reading the replay gave, so that timers pending
-    // at the moment keep their delays.
+    // Live: restored into this host, as `eurasia FILE` would. The VM's
+    // clock goes on from the moment's, so timers pending then keep their
+    // delays.
     eprintln!("eurasia: going live at log position {to}");
     drop(vm);
     let (mut vm, _) = load(log_path, &image)?;
     vm.set_gc_stress(gc_stress());
     let mut host = new_host();
-    host.origin = log.clock_before(to).unwrap_or(0);
     vm.restored_into_new_host();
     Ok(exit_status(vm.continue_run(&mut host)))
 }

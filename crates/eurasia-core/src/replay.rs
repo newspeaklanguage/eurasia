@@ -217,19 +217,6 @@ impl Log {
         Some(self.first_checkpoint + index as u32)
     }
 
-    /// The last monotonic clock reading before `position`, if the log has
-    /// one: the time a VM stopped there last saw.
-    pub fn clock_before(&self, position: u64) -> Option<u64> {
-        let end = usize::try_from(position.checked_sub(self.base)?).ok()?;
-        self.events[..end.min(self.events.len())]
-            .iter()
-            .rev()
-            .find_map(|e| match e {
-                Event::Monotonic(t) => Some(*t),
-                _ => None,
-            })
-    }
-
     /// Drops the oldest checkpoints beyond [`Log::keep_checkpoints`], and
     /// the events before the oldest checkpoint kept.
     pub fn trim(&mut self) {
@@ -913,7 +900,7 @@ pub fn replay_to(
 /// The log file's magic number.
 pub const LOG_MAGIC: [u8; 4] = *b"EURL";
 /// The log format's version.
-pub const LOG_VERSION: u16 = 3;
+pub const LOG_VERSION: u16 = 4;
 
 /// Why a log could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1157,7 +1144,9 @@ impl Log {
         let version = u16::from_le_bytes(i.take(2)?.try_into().expect("2 bytes"));
         // Weak clearing is an input since version 3 (Eastasia design,
         // section 3.2): an older log does not say what was cleared, so it
-        // cannot be replayed.
+        // cannot be replayed. Version 4 logs hold snapshot format 10's
+        // checkpoints, which save the clock: a replay of an older log would
+        // write checkpoints whose digests differ from its own.
         if version != LOG_VERSION {
             return Err(LogError(format!(
                 "log format {version}; this VM reads {LOG_VERSION}. Record again"

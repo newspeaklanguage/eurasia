@@ -30,7 +30,7 @@ use core::fmt;
 
 use crate::bytecode::{SendKind, instruction_length, op};
 use crate::gc;
-use crate::host::Host;
+use crate::host::{Clock, Host};
 use crate::host::{HostCallbacks, HostError, HostValue};
 use crate::machine::{ActorState, FrameState, MachineState};
 use crate::natives::{self, Native, NativeContext, Outcome, Reason};
@@ -476,6 +476,9 @@ pub struct Vm {
     /// Restored into a new host: the next [`Vm::continue_run`] begins a new
     /// incarnation.
     incarnation_pending: bool,
+    /// The program's clock: the host's, shifted after a restore into a new
+    /// host so that time goes on ([`Clock`]).
+    clock: Clock,
     /// The global lookup cache. It holds references, so it is cleared
     /// whenever objects move or are forwarded (a collection, a commit) and
     /// whenever a method or mixin is written; like psoup's, it is not
@@ -582,6 +585,7 @@ impl Vm {
             interrupt_countdown: INTERRUPT_INTERVAL,
             safepoint_at: 0,
             incarnation_pending: false,
+            clock: Clock::default(),
             lookup_cache: alloc::vec![None; LOOKUP_CACHE_SIZE],
             jit_threshold: 0,
             jit_names: false,
@@ -1101,6 +1105,7 @@ impl Vm {
             program_version: self.program_version,
             checkpoint_every: self.checkpoint_every,
             last_checkpoint: self.last_checkpoint,
+            clock: self.clock,
         };
         (heap, roles, state)
     }
@@ -1157,6 +1162,7 @@ impl Vm {
         vm.program_version = state.program_version;
         vm.checkpoint_every = state.checkpoint_every;
         vm.last_checkpoint = state.last_checkpoint;
+        vm.clock = state.clock;
         vm
     }
 
@@ -1167,6 +1173,8 @@ impl Vm {
         if self.incarnation_pending {
             self.incarnation_pending = false;
             self.begin_incarnation(host);
+            // Time goes on from the last reading the image had seen.
+            self.clock.restart(host.monotonic_nanos());
         }
         if self.frames.is_empty()
             && let Some(done) = self.next_turn(host)?
@@ -2381,6 +2389,7 @@ impl Vm {
                 heap: &mut self.heap,
                 roles: &self.roles,
                 host,
+                clock: &mut self.clock,
                 space: Space::Actor(self.current as u32),
             };
             natives::invoke(
@@ -2456,6 +2465,7 @@ impl Vm {
                         heap: &mut self.heap,
                         roles: &self.roles,
                         host,
+                        clock: &mut self.clock,
                         space: Space::Actor(id),
                     };
                     natives::apply_mixin(mixin, object, nil, &mut ctx)
@@ -3380,6 +3390,7 @@ impl Vm {
                         heap: &mut self.heap,
                         roles: &self.roles,
                         host,
+                        clock: &mut self.clock,
                         space: Space::Actor(self.current as u32),
                     };
                     natives::invoke(native, receiver, &args, &mut ctx)
@@ -3543,11 +3554,11 @@ impl Vm {
             .filter(|&a| self.actors[a].wakeup > 0)
             .min_by_key(|&a| (self.actors[a].wakeup, a));
         match earliest {
-            Some(a) if !host.blocks() && host.monotonic_nanos() < self.actors[a].wakeup => {
-                Ok(Some(Completion::Waiting(self.actors[a].wakeup)))
-            }
+            Some(a) if !host.blocks() && self.clock.now(host) < self.actors[a].wakeup => Ok(Some(
+                Completion::Waiting(self.clock.host(self.actors[a].wakeup)),
+            )),
             Some(a) => {
-                host.wait_until(self.actors[a].wakeup);
+                host.wait_until(self.clock.host(self.actors[a].wakeup));
                 self.actors[a].wakeup = 0;
                 self.current = a;
                 let nil = self.nil();
@@ -4271,6 +4282,7 @@ impl Vm {
                 heap: &mut self.heap,
                 roles: &self.roles,
                 host,
+                clock: &mut self.clock,
                 space: Space::Actor(self.current as u32),
             };
             reason.argument(&mut ctx)

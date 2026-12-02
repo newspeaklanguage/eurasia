@@ -20,14 +20,19 @@
 # 5. A saved image (EurasiaSaveImageProbe, on the command line): the program
 #    saves its image, its promise is fulfilled with #saved and a second save
 #    under way is refused; the image, run on its own, continues from the save
-#    and the same promise is fulfilled with #restored instead.
+#    and the same promise is fulfilled with #restored instead. The clock
+#    goes on across that restore (EurasiaClockProbe): the new process's
+#    clock starts near 0, but the program's does not go back past what it
+#    read before the save.
 # 6. Moments (newspeak/EURASIA_TIME_TRAVEL_DESIGN_2026-11-30.md, tier 1): the
 #    kernel tests recorded on wasm, replayed to a top-level event in the
 #    middle (a timer's resume) and gone live there, print exactly what the
-#    recording printed; the moment saved and run on its own has the same
-#    outcomes; a log altered before the moment diverges and does not go
-#    live (the negative control); a position that is no top-level event's,
-#    or the start's, is refused.
+#    recording printed; so does the moment saved and run on its own, whose
+#    clock goes on from the moment's (before snapshot format 10 its pending
+#    timers came due in the recording's time, and it printed differently);
+#    a log altered before the moment diverges and does not go live (the
+#    negative control); a position that is no top-level event's, or the
+#    start's, is refused.
 # Needs the images of scripts/kernel-tests.sh, scripts/reflection-tests.sh and
 # scripts/web-tests.sh. Outputs go to target/replay/.
 set -eu
@@ -144,6 +149,19 @@ expected=$(printf '%s\n' 'asked for the image to be saved' 'a second save: refus
 expected=$(printf '%s\n' 'asked for the image to be saved' 'a second save: refused' 'restored: the restore action ran' "saveImage: answered 'restored'")
 [ "$(cat "$OUT/save/restored.txt")" = "$expected" ] || { cat "$OUT/save/restored.txt"; echo "unexpected output from the saved image"; exit 1; }
 cat "$OUT/save/restored.txt"
+rm -rf "$OUT/clock"
+mkdir -p "$OUT/clock"
+"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+  "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaClockProbe.ns" \
+  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$OUT/clock/genesis.eus" > "$OUT/clock/package.log"
+(cd "$OUT/clock" && "$E" genesis.eus base.eus && "$E" base.eus > saving.txt && [ -f clock.eus ] && "$E" clock.eus > restored.txt) \
+  || { echo "the clock probe's image was not saved, or does not run"; exit 1; }
+expected=$(printf '%s\n' "saveImage: answered 'saved'" 'the pending timer fired at its time')
+[ "$(cat "$OUT/clock/saving.txt")" = "$expected" ] || { cat "$OUT/clock/saving.txt"; echo "unexpected output from the clock probe"; exit 1; }
+expected=$(printf '%s\n' 'restored: the clock went on from the save' 'the pending timer fired at its time')
+[ "$(cat "$OUT/clock/restored.txt")" = "$expected" ] || { cat "$OUT/clock/restored.txt"; echo "the clock did not go on across the restore"; exit 1; }
+cat "$OUT/clock/restored.txt"
 echo "== moments: replay to a top-level event, then go live"
 L=$OUT/kernel-wasm.log
 "$E" --events "$L" > "$OUT/events.txt"
@@ -158,12 +176,8 @@ tail -n "$(wc -l < "$OUT/live.txt")" "$OUT/kernel-wasm.txt" | cmp - "$OUT/live.t
 "$E" --replay "$L" --to "$to" --save "$OUT/moment.eus" > "$OUT/moment-upto.txt" 2> "$OUT/moment.err" \
   || { cat "$OUT/moment.err"; exit 1; }
 "$E" "$OUT/moment.eus" > "$OUT/moment-run.txt" 2>&1 || true
-# Outcomes only: the saved moment does not carry the clock (a restored
-# image's timers are in the recording's time), which --live supplies.
-cat "$OUT/moment-upto.txt" "$OUT/moment-run.txt" | grep '>>' | sort > "$OUT/moment-outcomes.txt"
-grep '>>' "$OUT/live.txt" | sort | cmp - "$OUT/moment-outcomes.txt" \
-  || { echo "the saved moment's outcomes differ from going live"; exit 1; }
-tail -1 "$OUT/moment-run.txt" | grep -qx done || { echo "the saved moment did not run to its end"; exit 1; }
+cat "$OUT/moment-upto.txt" "$OUT/moment-run.txt" | cmp - "$OUT/live.txt" \
+  || { echo "the saved moment, run on its own, printed differently from going live"; exit 1; }
 perl -0pe 's/TimerTests>>testCoTimers success/TimerTests>>testCoTimers sUccess/' "$L" > "$OUT/moment-tampered.log"
 if "$E" --replay "$OUT/moment-tampered.log" 0 --to "$to" --live > "$OUT/tampered-live.txt" 2> "$OUT/tampered-live.err"; then
   echo "a log altered before the moment went live"; exit 1
