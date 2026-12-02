@@ -13,7 +13,7 @@ use crate::encoding::{DecodeError, Reader, Writer};
 /// The four magic bytes, `EURA`.
 pub const MAGIC: [u8; 4] = *b"EURA";
 /// The version of `docs/SNAPSHOT_FORMAT.md` this crate implements.
-pub const FORMAT_VERSION: u16 = 9;
+pub const FORMAT_VERSION: u16 = 10;
 /// The oldest version this crate still reads: objects carry sequence
 /// numbers, which become their hash numbers.
 pub const OLDEST_FORMAT_VERSION: u16 = 8;

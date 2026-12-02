@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use eurasia_core::Value;
+use eurasia_core::host::Clock;
 use eurasia_core::machine::{ActorState, FrameState, MachineState};
 use eurasia_core::object::Detached;
 use eurasia_core::object::{
@@ -332,10 +333,13 @@ fn write_machine(w: &mut Writer, m: &MachineState, to_node: &dyn Fn(Value) -> Va
         None => w.u8(0),
     }
     w.u8(u8::from(m.has_loop));
+    // Since version 10: the program's clock.
+    w.uv(m.clock.last);
+    w.sv(m.clock.shift);
 }
 
 /// Reads a machine section's body; its values are still node numbers.
-fn read_machine(r: &mut Reader<'_>) -> Result<MachineState, LoadError> {
+fn read_machine(r: &mut Reader<'_>, version: u16) -> Result<MachineState, LoadError> {
     let n = |r: &mut Reader<'_>| -> Result<usize, LoadError> {
         usize::try_from(r.uv()?).map_err(|_| LoadError::BadMachineState)
     };
@@ -404,6 +408,25 @@ fn read_machine(r: &mut Reader<'_>) -> Result<MachineState, LoadError> {
     }
     let finished_turn = if flag(r)? { Some(r.uv()?) } else { None };
     let has_loop = flag(r)?;
+    let clock = if version >= 10 {
+        Clock {
+            last: r.uv()?,
+            shift: r.sv()?,
+        }
+    } else {
+        // An older checkpoint did not save the clock. Its earliest pending
+        // timer stands in for the time it was taken: restored into a new
+        // host, that timer comes due at once.
+        Clock {
+            last: actors
+                .iter()
+                .map(|a| a.wakeup)
+                .filter(|&w| w > 0)
+                .min()
+                .unwrap_or(0),
+            shift: 0,
+        }
+    };
     Ok(MachineState {
         stack,
         frames,
@@ -418,6 +441,7 @@ fn read_machine(r: &mut Reader<'_>) -> Result<MachineState, LoadError> {
         program_version: c[4],
         checkpoint_every: c[5],
         last_checkpoint: c[6],
+        clock,
         finished_turn,
         has_loop,
     })
@@ -620,7 +644,7 @@ pub fn read_checkpoint(bytes: &[u8]) -> Result<(Heap, Roles, Option<MachineState
                 if count != 0 || machine.is_some() {
                     return Err(LoadError::BadMachineState);
                 }
-                machine = Some(read_machine(&mut r)?);
+                machine = Some(read_machine(&mut r, header.format_version)?);
                 continue;
             }
             SECTION_PROGRAM => Space::Program,

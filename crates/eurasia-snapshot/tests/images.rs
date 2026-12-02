@@ -274,6 +274,10 @@ fn checkpoints_keep_frames_and_detached_activations() {
         program_version: 2,
         checkpoint_every: 100,
         last_checkpoint: 50,
+        clock: eurasia_core::host::Clock {
+            last: 123_456_789,
+            shift: -7_000,
+        },
     };
     let bytes = write_image(&heap, &roles, Some(&state));
     // Loading lays the heap out in the image's canonical order, so the
@@ -289,6 +293,13 @@ fn checkpoints_keep_frames_and_detached_activations() {
         state.stack[2],
     );
     assert_eq!(state.stack, [nil, seven, detached]);
+    assert_eq!(
+        state.clock,
+        eurasia_core::host::Clock {
+            last: 123_456_789,
+            shift: -7_000,
+        }
+    );
     assert_eq!(write_image(&heap, &roles, Some(&state)), bytes);
     let (loaded, roles2, machine) = read_checkpoint(&bytes).expect("loads");
     assert_eq!(machine.as_ref(), Some(&state));

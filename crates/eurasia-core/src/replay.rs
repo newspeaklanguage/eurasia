@@ -853,7 +853,7 @@ pub fn replay(
 /// The log file's magic number.
 pub const LOG_MAGIC: [u8; 4] = *b"EURL";
 /// The log format's version.
-pub const LOG_VERSION: u16 = 3;
+pub const LOG_VERSION: u16 = 4;
 
 /// Why a log could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1101,7 +1101,9 @@ impl Log {
         let version = u16::from_le_bytes(i.take(2)?.try_into().expect("2 bytes"));
         // Weak clearing is an input since version 3 (Eastasia design,
         // section 3.2): an older log does not say what was cleared, so it
-        // cannot be replayed.
+        // cannot be replayed. Version 4 logs hold snapshot format 10's
+        // checkpoints, which save the clock: a replay of an older log would
+        // write checkpoints whose digests differ from its own.
         if version != LOG_VERSION {
             return Err(LogError(format!(
                 "log format {version}; this VM reads {LOG_VERSION}. Record again"

@@ -20,7 +20,10 @@
 # 5. A saved image (EurasiaSaveImageProbe, on the command line): the program
 #    saves its image, its promise is fulfilled with #saved and a second save
 #    under way is refused; the image, run on its own, continues from the save
-#    and the same promise is fulfilled with #restored instead.
+#    and the same promise is fulfilled with #restored instead. The clock
+#    goes on across that restore (EurasiaClockProbe): the new process's
+#    clock starts near 0, but the program's does not go back past what it
+#    read before the save.
 # Needs the images of scripts/kernel-tests.sh, scripts/reflection-tests.sh and
 # scripts/web-tests.sh. Outputs go to target/replay/.
 set -eu
@@ -137,4 +140,18 @@ expected=$(printf '%s\n' 'asked for the image to be saved' 'a second save: refus
 expected=$(printf '%s\n' 'asked for the image to be saved' 'a second save: refused' 'restored: the restore action ran' "saveImage: answered 'restored'")
 [ "$(cat "$OUT/save/restored.txt")" = "$expected" ] || { cat "$OUT/save/restored.txt"; echo "unexpected output from the saved image"; exit 1; }
 cat "$OUT/save/restored.txt"
+rm -rf "$OUT/clock"
+mkdir -p "$OUT/clock"
+"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+  "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaClockProbe.ns" \
+  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$OUT/clock/genesis.eus" > "$OUT/clock/package.log"
+(cd "$OUT/clock" && "$E" genesis.eus base.eus && "$E" base.eus > saving.txt && [ -f clock.eus ] && "$E" clock.eus > restored.txt) \
+  || { echo "the clock probe's image was not saved, or does not run"; exit 1; }
+expected=$(printf '%s\n' "saveImage: answered 'saved'" 'the pending timer fired at its time')
+[ "$(cat "$OUT/clock/saving.txt")" = "$expected" ] || { cat "$OUT/clock/saving.txt"; echo "unexpected output from the clock probe"; exit 1; }
+expected=$(printf '%s\n' 'restored: the clock went on from the save' 'the pending timer fired at its time')
+[ "$(cat "$OUT/clock/restored.txt")" = "$expected" ] || { cat "$OUT/clock/restored.txt"; echo "the clock did not go on across the restore"; exit 1; }
+cat "$OUT/clock/restored.txt"
+
 echo "Replay: logs replay to the same outputs, from the start and from checkpoints, across wasm and native; checkpoints restore into a new host; a saved image continues from its save."
