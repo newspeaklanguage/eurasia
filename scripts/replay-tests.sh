@@ -21,6 +21,13 @@
 #    saves its image, its promise is fulfilled with #saved and a second save
 #    under way is refused; the image, run on its own, continues from the save
 #    and the same promise is fulfilled with #restored instead.
+# 6. Moments (newspeak/EURASIA_TIME_TRAVEL_DESIGN_2026-11-30.md, tier 1): the
+#    kernel tests recorded on wasm, replayed to a top-level event in the
+#    middle (a timer's resume) and gone live there, print exactly what the
+#    recording printed; the moment saved and run on its own has the same
+#    outcomes; a log altered before the moment diverges and does not go
+#    live (the negative control); a position that is no top-level event's,
+#    or the start's, is refused.
 # Needs the images of scripts/kernel-tests.sh, scripts/reflection-tests.sh and
 # scripts/web-tests.sh. Outputs go to target/replay/.
 set -eu
@@ -137,4 +144,37 @@ expected=$(printf '%s\n' 'asked for the image to be saved' 'a second save: refus
 expected=$(printf '%s\n' 'asked for the image to be saved' 'a second save: refused' 'restored: the restore action ran' "saveImage: answered 'restored'")
 [ "$(cat "$OUT/save/restored.txt")" = "$expected" ] || { cat "$OUT/save/restored.txt"; echo "unexpected output from the saved image"; exit 1; }
 cat "$OUT/save/restored.txt"
-echo "Replay: logs replay to the same outputs, from the start and from checkpoints, across wasm and native; checkpoints restore into a new host; a saved image continues from its save."
+echo "== moments: replay to a top-level event, then go live"
+L=$OUT/kernel-wasm.log
+"$E" --events "$L" > "$OUT/events.txt"
+resumes=$(awk -F'\t' '$3 == "resume"' "$OUT/events.txt" | wc -l)
+[ "$resumes" -ge 10 ] || { cat "$OUT/events.txt"; echo "too few resumes to stop among ($resumes)"; exit 1; }
+to=$(awk -F'\t' '$3 == "resume" { n++; if (n == '$((resumes / 2))') print $1 }' "$OUT/events.txt")
+"$E" --replay "$L" --to "$to" --live > "$OUT/live.txt" 2> "$OUT/live.err" \
+  || { cat "$OUT/live.err"; echo "going live at $to failed"; exit 1; }
+grep -q "going live at log position $to" "$OUT/live.err" || { cat "$OUT/live.err"; echo "did not go live"; exit 1; }
+tail -n "$(wc -l < "$OUT/live.txt")" "$OUT/kernel-wasm.txt" | cmp - "$OUT/live.txt" \
+  || { echo "live from $to printed differently from the recording"; exit 1; }
+"$E" --replay "$L" --to "$to" --save "$OUT/moment.eus" > "$OUT/moment-upto.txt" 2> "$OUT/moment.err" \
+  || { cat "$OUT/moment.err"; exit 1; }
+"$E" "$OUT/moment.eus" > "$OUT/moment-run.txt" 2>&1 || true
+# Outcomes only: the saved moment does not carry the clock (a restored
+# image's timers are in the recording's time), which --live supplies.
+cat "$OUT/moment-upto.txt" "$OUT/moment-run.txt" | grep '>>' | sort > "$OUT/moment-outcomes.txt"
+grep '>>' "$OUT/live.txt" | sort | cmp - "$OUT/moment-outcomes.txt" \
+  || { echo "the saved moment's outcomes differ from going live"; exit 1; }
+tail -1 "$OUT/moment-run.txt" | grep -qx done || { echo "the saved moment did not run to its end"; exit 1; }
+perl -0pe 's/TimerTests>>testCoTimers success/TimerTests>>testCoTimers sUccess/' "$L" > "$OUT/moment-tampered.log"
+if "$E" --replay "$OUT/moment-tampered.log" 0 --to "$to" --live > "$OUT/tampered-live.txt" 2> "$OUT/tampered-live.err"; then
+  echo "a log altered before the moment went live"; exit 1
+fi
+grep -q 'recorded: Print("TimerTests>>testCoTimers sUccess")' "$OUT/tampered-live.err" \
+  && ! grep -q "going live" "$OUT/tampered-live.err" \
+  || { cat "$OUT/tampered-live.err"; echo "the altered log did not diverge at the altered line, or went live"; exit 1; }
+start=$(awk -F'\t' '$3 ~ /^start/ { print $1; exit }' "$OUT/events.txt")
+for bad in $((to + 1)) "$start"; do
+  if "$E" --replay "$L" --to "$bad" --live > /dev/null 2>&1; then echo "a stop at $bad was accepted"; exit 1; fi
+done
+echo "live from position $to (of $(tail -1 "$OUT/events.txt" | cut -f1)) prints what the recording printed; an altered log diverges first"
+
+echo "Replay: logs replay to the same outputs, from the start and from checkpoints, across wasm and native; checkpoints restore into a new host; a saved image continues from its save; a replay stops at a moment and goes live."

@@ -194,6 +194,42 @@ impl Log {
         self.first_checkpoint..self.first_checkpoint + self.checkpoints.len() as u32
     }
 
+    /// The log's top-level events (a start, a resume, an idle callback),
+    /// each with its position: the moments a replay can stop at
+    /// ([`replay_to`]), together with [`Log::end`]. The index a timeline
+    /// shows (`EURASIA_TIME_TRAVEL_DESIGN_2026-11-30.md`, section 6).
+    pub fn top_level_events(&self) -> Vec<(u64, &Event)> {
+        self.events
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.is_top_level())
+            .map(|(i, e)| (self.base + i as u64, e))
+            .collect()
+    }
+
+    /// The number of the last checkpoint at or before `position`: where a
+    /// replay to `position` starts.
+    pub fn checkpoint_before(&self, position: u64) -> Option<u32> {
+        let index = self
+            .checkpoint_positions
+            .iter()
+            .rposition(|&p| p <= position)?;
+        Some(self.first_checkpoint + index as u32)
+    }
+
+    /// The last monotonic clock reading before `position`, if the log has
+    /// one: the time a VM stopped there last saw.
+    pub fn clock_before(&self, position: u64) -> Option<u64> {
+        let end = usize::try_from(position.checked_sub(self.base)?).ok()?;
+        self.events[..end.min(self.events.len())]
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                Event::Monotonic(t) => Some(*t),
+                _ => None,
+            })
+    }
+
     /// Drops the oldest checkpoints beyond [`Log::keep_checkpoints`], and
     /// the events before the oldest checkpoint kept.
     pub fn trim(&mut self) {
@@ -797,6 +833,24 @@ pub fn replay(
     continuing: bool,
     echo: Option<fn(&str)>,
 ) -> ReplayReport {
+    replay_to(vm, log, position, continuing, None, echo)
+}
+
+/// [`replay`], stopping at `to` if given: the position of a top-level event
+/// ([`Log::top_level_events`]), which is not replayed, or the log's end. The
+/// VM is then idle, between top-level events, as it was in the recording
+/// just before that event; [`Vm::checkpoint_image`] can save it, and a
+/// restore of that into a new host goes on live
+/// (`EURASIA_TIME_TRAVEL_DESIGN_2026-11-30.md`, section 6). Reaching past
+/// `to` without stopping at it (it is no such position) is a divergence.
+pub fn replay_to(
+    vm: &mut Vm,
+    log: &Log,
+    position: u64,
+    continuing: bool,
+    to: Option<u64>,
+    echo: Option<fn(&str)>,
+) -> ReplayReport {
     let mut r = Replayer::new(log, position);
     r.echo = echo;
     let mut top_level_events = 0;
@@ -812,6 +866,16 @@ pub fn replay(
         r.ended(&outcome);
     }
     while r.divergence.is_none() {
+        if let Some(to) = to
+            && r.position >= to
+        {
+            if r.position > to {
+                r.diverge(format!(
+                    "a stop at position {to}, which is not a top-level event's"
+                ));
+            }
+            break;
+        }
         let Some(event) = r.next_top_level() else {
             break;
         };
@@ -833,7 +897,8 @@ pub fn replay(
             _ => unreachable!("top-level events only"),
         }
     }
-    if r.divergence.is_none() && r.position < log.end() {
+    let stopped = to.is_some_and(|to| r.position == to);
+    if r.divergence.is_none() && !stopped && r.position < log.end() {
         r.diverge(String::from("nothing more"));
     }
     ReplayReport {

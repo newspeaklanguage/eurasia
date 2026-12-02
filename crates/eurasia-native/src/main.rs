@@ -17,6 +17,17 @@
 //!   log was trimmed), or from its checkpoint number `CHECKPOINT`, and
 //!   reports the first divergence. Checkpoints are numbered in the order
 //!   they were taken, the dropped ones included.
+//! - `eurasia --replay LOG [CHECKPOINT] --to POSITION [--save FILE]
+//!   [--live]` replays to a moment and stops there: `POSITION` is a
+//!   top-level event's (which is not replayed) or the log's end, and the
+//!   replay starts from the last checkpoint before it unless `CHECKPOINT` is
+//!   given. `--save` writes the moment as a checkpoint, which `eurasia FILE`
+//!   continues; `--live` goes on from it at once, restored into this host
+//!   (`EURASIA_TIME_TRAVEL_DESIGN_2026-11-30.md`, section 6, tier 1). The
+//!   replayed output is printed first, so a live run prints what the
+//!   recorded run printed, as long as it does what it did.
+//! - `eurasia --events LOG` lists the log's top-level events and checkpoints
+//!   by position: the moments `--to` can stop at.
 //! - `eurasia --checkpoint LOG CHECKPOINT FILE` writes a log's checkpoint to
 //!   a file, to be run (restored) on its own.
 //! - `eurasia --methods SNAPSHOT` lists the image's methods, one a line,
@@ -44,7 +55,7 @@ use std::process::ExitCode;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use eurasia_core::host::Host;
-use eurasia_core::replay::{Log, record_run, replay};
+use eurasia_core::replay::{Event, Log, record_run, replay_to};
 use eurasia_core::{BYTECODE_VERSION, Completion, KERNEL_VERSION, Vm, VmError};
 use eurasia_snapshot::{FORMAT_VERSION, read_checkpoint, write_image};
 
@@ -52,6 +63,9 @@ use eurasia_snapshot::{FORMAT_VERSION, read_checkpoint, write_image};
 /// source.
 struct CommandLineHost {
     start: Instant,
+    /// The monotonic clock's reading at `start`: 0, but for a VM gone live
+    /// from a replay, the last reading the replay gave.
+    origin: u64,
 }
 
 impl Host for CommandLineHost {
@@ -62,7 +76,8 @@ impl Host for CommandLineHost {
     }
 
     fn monotonic_nanos(&mut self) -> u64 {
-        u64::try_from(self.start.elapsed().as_nanos()).unwrap_or(u64::MAX)
+        let elapsed = u64::try_from(self.start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        self.origin.saturating_add(elapsed)
     }
 
     fn utc_nanos(&mut self) -> i64 {
@@ -117,7 +132,7 @@ fn version() -> String {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: eurasia SNAPSHOT [ARGS...]\n       eurasia --record LOG [--checkpoint-every N] [--keep-checkpoints K] SNAPSHOT [ARGS...]\n       eurasia --replay LOG [CHECKPOINT]\n       eurasia --checkpoint LOG CHECKPOINT FILE\n       eurasia --methods SNAPSHOT\n       eurasia --census SNAPSHOT\n       eurasia --version"
+        "usage: eurasia SNAPSHOT [ARGS...]\n       eurasia --record LOG [--checkpoint-every N] [--keep-checkpoints K] SNAPSHOT [ARGS...]\n       eurasia --replay LOG [CHECKPOINT] [--to POSITION [--save FILE] [--live]]\n       eurasia --events LOG\n       eurasia --checkpoint LOG CHECKPOINT FILE\n       eurasia --methods SNAPSHOT\n       eurasia --census SNAPSHOT\n       eurasia --version"
     );
     ExitCode::from(2)
 }
@@ -174,6 +189,7 @@ fn gc_stress() -> Option<u64> {
 fn new_host() -> CommandLineHost {
     CommandLineHost {
         start: Instant::now(),
+        origin: 0,
     }
 }
 
@@ -394,34 +410,179 @@ fn echo(text: &str) {
     println!("{text}");
 }
 
+/// What `--replay` was asked to do after its log and checkpoint.
+#[derive(Default)]
+struct ReplayOptions<'a> {
+    checkpoint: Option<&'a String>,
+    to: Option<u64>,
+    save: Option<&'a String>,
+    live: bool,
+}
+
+fn replay_options(args: &[String]) -> Result<ReplayOptions<'_>, ExitCode> {
+    let mut o = ReplayOptions::default();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--to" => {
+                o.to = Some(
+                    args.get(i + 1)
+                        .and_then(|n| n.parse().ok())
+                        .ok_or_else(usage)?,
+                );
+                i += 2;
+            }
+            "--save" => {
+                o.save = Some(args.get(i + 1).ok_or_else(usage)?);
+                i += 2;
+            }
+            "--live" => {
+                o.live = true;
+                i += 1;
+            }
+            _ if o.checkpoint.is_none() && !args[i].starts_with("--") => {
+                o.checkpoint = Some(&args[i]);
+                i += 1;
+            }
+            _ => return Err(usage()),
+        }
+    }
+    if (o.save.is_some() || o.live) && o.to.is_none() {
+        return Err(usage());
+    }
+    Ok(o)
+}
+
+/// Checks that `to` is where a replay can stop: a top-level event's
+/// position (but not a start's: the image itself is that moment) or the
+/// log's end.
+fn check_stop(log: &Log, to: u64) -> Result<(), ExitCode> {
+    match log.top_level_events().iter().find(|(p, _)| *p == to) {
+        Some((_, Event::Start(_))) => {
+            eprintln!("eurasia: position {to} is the program's start; run its image instead");
+            Err(ExitCode::from(2))
+        }
+        Some(_) => Ok(()),
+        None if to == log.end() => Ok(()),
+        None => {
+            eprintln!("eurasia: position {to} is not a top-level event's (see eurasia --events)");
+            Err(ExitCode::from(2))
+        }
+    }
+}
+
 fn replay_log(args: &[String]) -> Result<ExitCode, ExitCode> {
     let Some(log_path) = args.first() else {
         return Err(usage());
     };
+    let options = replay_options(&args[1..])?;
     let log = read_log(log_path)?;
-    let (k, bytes, position) = checkpoint_of(&log, args.get(1))?;
+    let chosen = match (options.checkpoint, options.to) {
+        (None, Some(to)) => {
+            check_stop(&log, to)?;
+            let k = log.checkpoint_before(to).ok_or_else(|| {
+                eprintln!("eurasia: the log keeps no checkpoint before position {to}");
+                ExitCode::from(2)
+            })?;
+            Some(k.to_string())
+        }
+        (c, to) => {
+            if let Some(to) = to {
+                check_stop(&log, to)?;
+            }
+            c.cloned()
+        }
+    };
+    let (k, bytes, position) = checkpoint_of(&log, chosen.as_ref())?;
     let (mut vm, restored) = load(log_path, bytes)?;
     vm.set_gc_stress(gc_stress());
-    let report = replay(&mut vm, &log, position, restored, Some(echo));
+    let report = replay_to(&mut vm, &log, position, restored, options.to, Some(echo));
     eprintln!(
         "eurasia: replayed {} top-level events from checkpoint {k}, to log position {} of {}",
         report.top_level_events,
         report.position,
         log.end()
     );
-    match report.divergence {
-        None => {
-            eprintln!("eurasia: the replay matched the log");
-            Ok(ExitCode::SUCCESS)
-        }
-        Some(d) => {
-            eprintln!(
-                "eurasia: the replay diverged at log position {}:\n  recorded: {}\n  replayed: {}",
-                d.position, d.expected, d.found
-            );
-            Ok(ExitCode::from(1))
-        }
+    if let Some(d) = report.divergence {
+        eprintln!(
+            "eurasia: the replay diverged at log position {}:\n  recorded: {}\n  replayed: {}",
+            d.position, d.expected, d.found
+        );
+        return Ok(ExitCode::from(1));
     }
+    eprintln!("eurasia: the replay matched the log");
+    let Some(to) = options.to else {
+        return Ok(ExitCode::SUCCESS);
+    };
+    // The moment: the VM, idle between top-level events, as a checkpoint.
+    let (heap, roles, state) = vm.checkpoint_image();
+    let image = write_image(&heap, &roles, Some(&state));
+    if let Some(path) = options.save {
+        std::fs::write(path, &image).map_err(|e| {
+            eprintln!("eurasia: cannot write {path}: {e}");
+            ExitCode::from(70)
+        })?;
+        eprintln!("eurasia: the moment at log position {to} saved as {path}");
+    }
+    if !options.live {
+        return Ok(ExitCode::SUCCESS);
+    }
+    // Live: restored into this host, as `eurasia FILE` would, its clock
+    // going on from the last reading the replay gave, so that timers pending
+    // at the moment keep their delays.
+    eprintln!("eurasia: going live at log position {to}");
+    drop(vm);
+    let (mut vm, _) = load(log_path, &image)?;
+    vm.set_gc_stress(gc_stress());
+    let mut host = new_host();
+    host.origin = log.clock_before(to).unwrap_or(0);
+    vm.restored_into_new_host();
+    Ok(exit_status(vm.continue_run(&mut host)))
+}
+
+/// `--events LOG`: the log's top-level events and checkpoints by position,
+/// the moments `--replay LOG --to POSITION` can stop at.
+fn list_events(args: &[String]) -> Result<ExitCode, ExitCode> {
+    let [log_path] = args else {
+        return Err(usage());
+    };
+    let log = read_log(log_path)?;
+    let mut lines: Vec<(u64, String)> = log
+        .top_level_events()
+        .into_iter()
+        .enumerate()
+        .map(|(n, (p, e))| {
+            let what = match e {
+                Event::Start(args) => format!("start {args:?}"),
+                Event::Resume => String::from("resume"),
+                Event::Idle { expat, args } => {
+                    let mut a = format!("{args:?}");
+                    if a.len() > 100 {
+                        let mut cut = 100;
+                        while !a.is_char_boundary(cut) {
+                            cut -= 1;
+                        }
+                        a.truncate(cut);
+                        a.push('…');
+                    }
+                    format!("idle callback {expat} {a}")
+                }
+                _ => unreachable!("top-level events only"),
+            };
+            (p, format!("{p}\tevent {n}\t{what}"))
+        })
+        .collect();
+    for k in log.checkpoint_numbers() {
+        let (_, p) = log.checkpoint(k).expect("a checkpoint the log has");
+        lines.push((p, format!("{p}\tcheckpoint {k}")));
+    }
+    lines.push((log.end(), format!("{}\tend", log.end())));
+    lines.sort_by_key(|(p, _)| *p);
+    let mut out = std::io::stdout().lock();
+    for (_, line) in lines {
+        let _ = writeln!(out, "{line}");
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn extract(args: &[String]) -> Result<ExitCode, ExitCode> {
@@ -447,6 +608,7 @@ fn main() -> ExitCode {
         }
         Some("--record") => record(&args[2..]),
         Some("--replay") => replay_log(&args[2..]),
+        Some("--events") => list_events(&args[2..]),
         Some("--checkpoint") => extract(&args[2..]),
         Some("--methods") => list_methods(&args[2..]),
         Some("--census") => census(&args[2..]),
