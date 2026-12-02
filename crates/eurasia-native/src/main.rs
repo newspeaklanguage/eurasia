@@ -55,9 +55,9 @@ use std::process::ExitCode;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use eurasia_core::host::Host;
-use eurasia_core::replay::{Event, Log, record_run, replay_to};
+use eurasia_core::replay::{Log, ReplayReport, record_run, replay_to};
 use eurasia_core::{BYTECODE_VERSION, Completion, KERNEL_VERSION, Vm, VmError};
-use eurasia_snapshot::{FORMAT_VERSION, read_checkpoint, write_image};
+use eurasia_snapshot::{FORMAT_VERSION, MomentError, moment, read_checkpoint, write_image};
 
 /// The command-line host: stdout, the system clocks, and the OS entropy
 /// source.
@@ -448,72 +448,38 @@ fn replay_options(args: &[String]) -> Result<ReplayOptions<'_>, ExitCode> {
     Ok(o)
 }
 
-/// Checks that `to` is where a replay can stop: a top-level event's
-/// position (but not a start's: the image itself is that moment) or the
-/// log's end.
-fn check_stop(log: &Log, to: u64) -> Result<(), ExitCode> {
-    match log.top_level_events().iter().find(|(p, _)| *p == to) {
-        Some((_, Event::Start(_))) => {
-            eprintln!("eurasia: position {to} is the program's start; run its image instead");
-            Err(ExitCode::from(2))
-        }
-        Some(_) => Ok(()),
-        None if to == log.end() => Ok(()),
-        None => {
-            eprintln!("eurasia: position {to} is not a top-level event's (see eurasia --events)");
-            Err(ExitCode::from(2))
-        }
-    }
-}
-
 fn replay_log(args: &[String]) -> Result<ExitCode, ExitCode> {
     let Some(log_path) = args.first() else {
         return Err(usage());
     };
     let options = replay_options(&args[1..])?;
     let log = read_log(log_path)?;
-    let chosen = match (options.checkpoint, options.to) {
-        (None, Some(to)) => {
-            check_stop(&log, to)?;
-            let k = log.checkpoint_before(to).ok_or_else(|| {
-                eprintln!("eurasia: the log keeps no checkpoint before position {to}");
-                ExitCode::from(2)
-            })?;
-            Some(k.to_string())
-        }
-        (c, to) => {
-            if let Some(to) = to {
-                check_stop(&log, to)?;
-            }
-            c.cloned()
-        }
-    };
-    let (k, bytes, position) = checkpoint_of(&log, chosen.as_ref())?;
-    let (mut vm, restored) = load(log_path, bytes)?;
-    vm.set_gc_stress(gc_stress());
-    let report = replay_to(&mut vm, &log, position, restored, options.to, Some(echo));
-    eprintln!(
-        "eurasia: replayed {} top-level events from checkpoint {k}, to log position {} of {}",
-        report.top_level_events,
-        report.position,
-        log.end()
-    );
-    if let Some(d) = report.divergence {
-        eprintln!(
-            "eurasia: the replay diverged at log position {}:\n  recorded: {}\n  replayed: {}",
-            d.position, d.expected, d.found
-        );
-        return Ok(ExitCode::from(1));
-    }
-    eprintln!("eurasia: the replay matched the log");
     let Some(to) = options.to else {
-        return Ok(ExitCode::SUCCESS);
+        return replay_whole(log_path, &log, options.checkpoint);
     };
-    // The moment: the VM, idle between top-level events, as a checkpoint.
-    let (heap, roles, state) = vm.checkpoint_image();
-    let image = write_image(&heap, &roles, Some(&state));
+    let from = match options.checkpoint {
+        Some(c) => Some(c.parse().map_err(|_| usage())?),
+        None => None,
+    };
+    let moment = match moment(&log, to, from, gc_stress(), Some(echo)) {
+        Ok(m) => m,
+        Err(e @ MomentError::Diverged(..)) => {
+            eprintln!("eurasia: {e}");
+            return Ok(ExitCode::from(1));
+        }
+        Err(e @ MomentError::Position(_)) => {
+            eprintln!("eurasia: {e} (see eurasia --events)");
+            return Err(ExitCode::from(2));
+        }
+        Err(e) => {
+            eprintln!("eurasia: {e}");
+            return Err(ExitCode::from(65));
+        }
+    };
+    replayed(&log, moment.from, &moment.report);
+    eprintln!("eurasia: the replay matched the log");
     if let Some(path) = options.save {
-        std::fs::write(path, &image).map_err(|e| {
+        std::fs::write(path, &moment.image).map_err(|e| {
             eprintln!("eurasia: cannot write {path}: {e}");
             ExitCode::from(70)
         })?;
@@ -526,12 +492,46 @@ fn replay_log(args: &[String]) -> Result<ExitCode, ExitCode> {
     // clock goes on from the moment's, so timers pending then keep their
     // delays.
     eprintln!("eurasia: going live at log position {to}");
-    drop(vm);
-    let (mut vm, _) = load(log_path, &image)?;
+    let (mut vm, _) = load(log_path, &moment.image)?;
     vm.set_gc_stress(gc_stress());
     let mut host = new_host();
     vm.restored_into_new_host();
     Ok(exit_status(vm.continue_run(&mut host)))
+}
+
+fn replayed(log: &Log, k: u32, report: &ReplayReport) {
+    eprintln!(
+        "eurasia: replayed {} top-level events from checkpoint {k}, to log position {} of {}",
+        report.top_level_events,
+        report.position,
+        log.end()
+    );
+}
+
+/// `--replay LOG [CHECKPOINT]`: the whole log, from a checkpoint.
+fn replay_whole(
+    log_path: &str,
+    log: &Log,
+    checkpoint: Option<&String>,
+) -> Result<ExitCode, ExitCode> {
+    let (k, bytes, position) = checkpoint_of(log, checkpoint)?;
+    let (mut vm, restored) = load(log_path, bytes)?;
+    vm.set_gc_stress(gc_stress());
+    let report = replay_to(&mut vm, log, position, restored, None, Some(echo));
+    replayed(log, k, &report);
+    match report.divergence {
+        None => {
+            eprintln!("eurasia: the replay matched the log");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(d) => {
+            eprintln!(
+                "eurasia: the replay diverged at log position {}:\n  recorded: {}\n  replayed: {}",
+                d.position, d.expected, d.found
+            );
+            Ok(ExitCode::from(1))
+        }
+    }
 }
 
 /// `--events LOG`: the log's top-level events and checkpoints by position,
@@ -541,39 +541,8 @@ fn list_events(args: &[String]) -> Result<ExitCode, ExitCode> {
         return Err(usage());
     };
     let log = read_log(log_path)?;
-    let mut lines: Vec<(u64, String)> = log
-        .top_level_events()
-        .into_iter()
-        .enumerate()
-        .map(|(n, (p, e))| {
-            let what = match e {
-                Event::Start(args) => format!("start {args:?}"),
-                Event::Resume => String::from("resume"),
-                Event::Idle { expat, args } => {
-                    let mut a = format!("{args:?}");
-                    if a.len() > 100 {
-                        let mut cut = 100;
-                        while !a.is_char_boundary(cut) {
-                            cut -= 1;
-                        }
-                        a.truncate(cut);
-                        a.push('…');
-                    }
-                    format!("idle callback {expat} {a}")
-                }
-                _ => unreachable!("top-level events only"),
-            };
-            (p, format!("{p}\tevent {n}\t{what}"))
-        })
-        .collect();
-    for k in log.checkpoint_numbers() {
-        let (_, p) = log.checkpoint(k).expect("a checkpoint the log has");
-        lines.push((p, format!("{p}\tcheckpoint {k}")));
-    }
-    lines.push((log.end(), format!("{}\tend", log.end())));
-    lines.sort_by_key(|(p, _)| *p);
     let mut out = std::io::stdout().lock();
-    for (_, line) in lines {
+    for line in log.index_lines() {
         let _ = writeln!(out, "{line}");
     }
     Ok(ExitCode::SUCCESS)

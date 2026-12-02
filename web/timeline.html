@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eurasia timeline</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 0; padding: 16px; background: #f4f4f4; color: #222; }
+  #choose { max-width: 40em; margin: 4em auto; padding: 8px 16px 16px; background: #fff; border-radius: 6px; }
+  #choose h1 { font-size: 20px; font-weight: 600; }
+  #error { color: #a00; }
+</style>
+</head>
+<body>
+<!-- Copyright (c) 2026-2027, Gilad Bracha. All rights reserved. Use of this
+     source code is governed by a BSD-style license that can be found in the
+     LICENSE file. -->
+<!-- The timeline of a saved session log (eurasia-session.eurl, from
+     ide.html?record's Ctrl-Shift-L): time travel, tier 1 (newspeak's
+     EURASIA_TIME_TRAVEL_DESIGN_2026-11-30.md, section 6). Choose the log;
+     opening a moment replays it in a Worker and opens the IDE's page on that
+     moment in a new tab (query parameter ide, default ide.html; out/ serves
+     it as eurasia-ide.html). log=url loads a log from the server instead. -->
+<div id="choose">
+  <h1>Session timeline</h1>
+  <p>Choose a session log (<code>.eurl</code>) recorded by the IDE.</p>
+  <input type="file" id="file" accept=".eurl">
+  <p id="error"></p>
+</div>
+<script type="module">
+  import { replayWorker } from './replay.mjs';
+  import { showTimeline, openMoment } from './timeline.mjs';
+
+  const params = new URLSearchParams(location.search);
+  const page = params.get('ide') || 'ide.html';
+  const wasm = fetch('eurasia_web.wasm').then((r) => {
+    if (!r.ok) throw new Error(`eurasia_web.wasm: ${r.status}`);
+    return r.arrayBuffer();
+  });
+  let replay = null;
+  const show = async (name, log) => {
+    try {
+      replay?.close();
+      replay = await replayWorker(new Uint8Array(await wasm), log);
+      document.getElementById('choose').hidden = true;
+      showTimeline(replay.index, {
+        title: name,
+        open: (position) => openMoment(replay, position, page),
+        onClose: () => { replay.close(); replay = null; document.getElementById('choose').hidden = false; },
+      });
+    } catch (e) {
+      document.getElementById('error').textContent = `${name}: ${e.message}`;
+    }
+  };
+  document.getElementById('file').onchange = async (e) => {
+    const file = e.target.files[0];
+    if (file) show(file.name, new Uint8Array(await file.arrayBuffer()));
+  };
+  if (params.has('log')) {
+    const url = params.get('log');
+    fetch(url).then((r) => {
+      if (!r.ok) throw new Error(`${r.status}`);
+      return r.arrayBuffer();
+    }).then((b) => show(url, new Uint8Array(b)), (e) => {
+      document.getElementById('error').textContent = `${url}: ${e.message}`;
+    });
+  }
+</script>
+</body>
+</html>

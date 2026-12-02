@@ -24,6 +24,8 @@
 #   ide/base.eus                    the IDE (HopscotchWebIDE)
 #   eurasia-ide.html                its page (web/ide.html)
 #   app.html                        the page of an application deployed from the IDE
+#   replay.mjs, replay-worker.mjs,  time travel in a recording IDE (?record):
+#   timeline.mjs                    its timeline, and moments opened from it
 #   *.png                           the images the IDE loads as well
 #
 # Every file it copies is tracked in a repository: the libraries are web/libs;
@@ -78,6 +80,7 @@ if [ "$APPS" != viewer ]; then
   mkdir -p "$OUTDIR/ide"
   cp target/build/ide/base.eus "$OUTDIR/ide/"
   cp web/ide.html "$OUTDIR/eurasia-ide.html"
-  cp web/app.html "$OUTDIR/"
+  # Time travel in a recording IDE (?record): its timeline, and moments.
+  cp web/app.html web/replay.mjs web/replay-worker.mjs web/timeline.mjs "$OUTDIR/"
 fi
 echo "Site runtime in $OUTDIR; documents: eurasia-viewer.html?docName=<document>, beside <document>.zip."

@@ -32,7 +32,10 @@
 #    timers came due in the recording's time, and it printed differently);
 #    a log altered before the moment diverges and does not go live (the
 #    negative control); a position that is no top-level event's, or the
-#    start's, is refused.
+#    start's, is refused. On wasm (web/replay.mjs, as the browser's
+#    timeline does): the same index, a byte-identical moment, which run on
+#    its own under Node prints the rest of the recording; the altered log
+#    and a bad position are refused there too.
 # Needs the images of scripts/kernel-tests.sh, scripts/reflection-tests.sh and
 # scripts/web-tests.sh. Outputs go to target/replay/.
 set -eu
@@ -190,5 +193,20 @@ for bad in $((to + 1)) "$start"; do
   if "$E" --replay "$L" --to "$bad" --live > /dev/null 2>&1; then echo "a stop at $bad was accepted"; exit 1; fi
 done
 echo "live from position $to (of $(tail -1 "$OUT/events.txt" | cut -f1)) prints what the recording printed; an altered log diverges first"
+node web/moment-node.mjs "$WASM" "$L" --events | cmp - "$OUT/events.txt" || { echo "the wasm index differs"; exit 1; }
+node web/moment-node.mjs "$WASM" "$L" "$to" "$OUT/moment-wasm.eus" || { echo "no moment on wasm"; exit 1; }
+cmp "$OUT/moment-wasm.eus" "$OUT/moment.eus" || { echo "the wasm moment differs from the native one"; exit 1; }
+node web/run-node.mjs "$WASM" "$OUT/moment-wasm.eus" > "$OUT/moment-wasm-run.txt" 2>&1 || true
+[ "$(wc -l < "$OUT/moment-wasm-run.txt")" -gt 10 ] && tail -1 "$OUT/moment-wasm-run.txt" | grep -qx done \
+  || { tail -5 "$OUT/moment-wasm-run.txt"; echo "the wasm moment did not run to its end"; exit 1; }
+tail -n "$(wc -l < "$OUT/moment-wasm-run.txt")" "$OUT/kernel-wasm.txt" | cmp - "$OUT/moment-wasm-run.txt" \
+  || { echo "the wasm moment, run on wasm, printed differently from the recording"; exit 1; }
+if node web/moment-node.mjs "$WASM" "$OUT/moment-tampered.log" "$to" "$OUT/moment-tampered.eus" 0 2> "$OUT/tampered-wasm.err"; then
+  echo "an altered log gave a moment on wasm"; exit 1
+fi
+grep -q 'recorded: Print("TimerTests>>testCoTimers sUccess")' "$OUT/tampered-wasm.err" \
+  || { cat "$OUT/tampered-wasm.err"; echo "the altered log did not diverge at the altered line on wasm"; exit 1; }
+if node web/moment-node.mjs "$WASM" "$L" $((to + 1)) "$OUT/bad.eus" 2> /dev/null; then echo "a bad position gave a moment on wasm"; exit 1; fi
+echo "on wasm: the same index and moment, which runs on to the recording's end; an altered log is refused"
 
 echo "Replay: logs replay to the same outputs, from the start and from checkpoints, across wasm and native; checkpoints restore into a new host; a saved image continues from its save; a replay stops at a moment and goes live."

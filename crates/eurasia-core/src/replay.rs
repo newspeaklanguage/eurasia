@@ -207,6 +207,61 @@ impl Log {
             .collect()
     }
 
+    /// The log's index, a line a moment, by position: each top-level event
+    /// (`position\tevent n\tstart [args]`, `…\tresume` or `…\tidle callback
+    /// expat args`, the arguments cut at 100 characters), each checkpoint
+    /// (`position\tcheckpoint k`) and the end (`position\tend`). The
+    /// timeline of `eurasia --events` and of the browser's page.
+    pub fn index_lines(&self) -> Vec<String> {
+        let mut lines: Vec<(u64, String)> = self
+            .top_level_events()
+            .into_iter()
+            .enumerate()
+            .map(|(n, (p, e))| {
+                let what = match e {
+                    Event::Start(args) => format!("start {args:?}"),
+                    Event::Resume => String::from("resume"),
+                    Event::Idle { expat, args } => {
+                        let mut a = format!("{args:?}");
+                        if a.len() > 100 {
+                            let mut cut = 100;
+                            while !a.is_char_boundary(cut) {
+                                cut -= 1;
+                            }
+                            a.truncate(cut);
+                            a.push('…');
+                        }
+                        format!("idle callback {expat} {a}")
+                    }
+                    _ => unreachable!("top-level events only"),
+                };
+                (p, format!("{p}\tevent {n}\t{what}"))
+            })
+            .collect();
+        for (index, &p) in self.checkpoint_positions.iter().enumerate() {
+            let k = self.first_checkpoint + index as u32;
+            lines.push((p, format!("{p}\tcheckpoint {k}")));
+        }
+        lines.push((self.end(), format!("{}\tend", self.end())));
+        // Stable: at one position, an event comes before a checkpoint.
+        lines.sort_by_key(|(p, _)| *p);
+        lines.into_iter().map(|(_, line)| line).collect()
+    }
+
+    /// Whether a replay can stop at `to` ([`replay_to`]): a top-level
+    /// event's position, but not a start's (the starting image is that
+    /// moment), or the log's end. Otherwise, why not.
+    pub fn check_stop(&self, to: u64) -> Result<(), String> {
+        match self.top_level_events().iter().find(|(p, _)| *p == to) {
+            Some((_, Event::Start(_))) => Err(format!(
+                "position {to} is the program's start; run its image instead"
+            )),
+            Some(_) => Ok(()),
+            None if to == self.end() => Ok(()),
+            None => Err(format!("position {to} is not a top-level event's")),
+        }
+    }
+
     /// The number of the last checkpoint at or before `position`: where a
     /// replay to `position` starts.
     pub fn checkpoint_before(&self, position: u64) -> Option<u32> {

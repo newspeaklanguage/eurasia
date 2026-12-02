@@ -34,6 +34,16 @@
 //! the buffer, to be saved and replayed on the command line. A checkpoint
 //! given to `eurasia_start` is restored into this new host and continues.
 //!
+//! Time travel (tier 1; newspeak's
+//! `EURASIA_TIME_TRAVEL_DESIGN_2026-11-30.md`, section 6), in an instance
+//! of its own, which runs no program and needs no host (`web/replay.mjs`
+//! runs it in a Worker): `eurasia_timeline()` decodes the log in the buffer,
+//! keeps it and answers its index (`Log::index_lines`, a line a moment); then
+//! `eurasia_moment(p)` replays it to position `p` and answers the moment, a
+//! checkpoint that a page restores to go on live from there. Both put their
+//! answer in the buffer and return its length, or -1 when it failed, the
+//! reason then in the buffer.
+//!
 //! Saving an image: when the program asks (`saveImage:`), the VM hands the
 //! checkpoint to the import `save_image(name_ptr, name_len, ptr, len)`,
 //! which copies the bytes out during the call and keeps them as the page
@@ -47,7 +57,7 @@ use std::cell::RefCell;
 use eurasia_core::host::{Host, HostCallbacks, HostError, HostOp, HostValue};
 use eurasia_core::replay::{Log, record_callback, record_resume, record_run};
 use eurasia_core::{BYTECODE_VERSION, Completion, KERNEL_VERSION, Vm, VmError};
-use eurasia_snapshot::{FORMAT_VERSION, read_checkpoint, write_image};
+use eurasia_snapshot::{FORMAT_VERSION, moment, read_checkpoint, write_image};
 
 /// `eurasia_start` and `eurasia_resume`: the run is over; the entry returned.
 pub const RETURNED: i32 = 0;
@@ -96,6 +106,8 @@ struct State {
     /// Collect at the first safepoint after every this many allocations
     /// (the native host's `EURASIA_GC_STRESS`; 0: as usual).
     gc_stress: u32,
+    /// The log a timeline was asked of ([`eurasia_timeline`]).
+    timeline: Option<Log>,
     /// The program's arguments, UTF-8, which the loader fills
     /// ([`eurasia_add_arg`]) before a fresh start.
     args: Vec<Vec<u8>>,
@@ -422,6 +434,53 @@ pub extern "C" fn eurasia_log() -> usize {
     STATE.with_borrow_mut(|s| {
         s.buffer = s.log.as_ref().map(Log::encode).unwrap_or_default();
         s.buffer.len()
+    })
+}
+
+/// Time travel: decodes the log in the buffer and keeps it for
+/// [`eurasia_moment`]; answers the length of its index, now in the buffer
+/// (UTF-8, a line a moment), or -1 (the reason in the buffer).
+#[unsafe(no_mangle)]
+pub extern "C" fn eurasia_timeline() -> f64 {
+    STATE.with_borrow_mut(|s| match Log::decode(&s.buffer) {
+        Ok(log) => {
+            let mut index = log.index_lines().join("\n");
+            index.push('\n');
+            s.buffer = index.into_bytes();
+            s.timeline = Some(log);
+            s.buffer.len() as f64
+        }
+        Err(e) => {
+            fail(s, &format!("the log was refused: {}", e.0));
+            -1.0
+        }
+    })
+}
+
+/// Time travel: replays the kept log to position `to` (a top-level event's,
+/// or the end) from checkpoint `from`, or with `from` negative the last
+/// checkpoint before `to`, and answers the length
+/// of the moment, a checkpoint now in the buffer; or -1, the reason (a
+/// divergence, a position that is no moment) in the buffer.
+#[unsafe(no_mangle)]
+pub extern "C" fn eurasia_moment(to: f64, from: f64) -> f64 {
+    STATE.with_borrow_mut(|s| {
+        let Some(log) = s.timeline.as_ref() else {
+            fail(s, "no log: call eurasia_timeline first");
+            return -1.0;
+        };
+        let stress = (s.gc_stress > 0).then_some(u64::from(s.gc_stress));
+        let from = (from >= 0.0).then_some(from as u32);
+        match moment(log, to as u64, from, stress, None) {
+            Ok(m) => {
+                s.buffer = m.image;
+                s.buffer.len() as f64
+            }
+            Err(e) => {
+                fail(s, &format!("{e}"));
+                -1.0
+            }
+        }
     })
 }
 
