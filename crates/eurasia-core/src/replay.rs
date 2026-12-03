@@ -345,7 +345,7 @@ impl Host for Recorder<'_> {
         self.inner.weak_cleared(clearing);
     }
 
-    // Not an event: the program never observes a release.
+    // Not an event: the program never observes it, and a replay makes none.
     fn released(&mut self, references: &[u32]) {
         self.inner.released(references);
     }
@@ -1035,6 +1035,10 @@ impl Out {
                 self.u8(6);
                 self.uv((*e).into());
             }
+            HostValue::Integer(n) => {
+                self.u8(7);
+                self.sv(*n);
+            }
         }
     }
     fn values(&mut self, vs: &[HostValue]) {
@@ -1392,6 +1396,9 @@ impl<'a> In<'a> {
             4 => HostValue::String(self.string()?),
             5 => HostValue::Ref(self.u32()?),
             6 => HostValue::Expat(self.u32()?),
+            // Since Eastasia's FFI (design, section 4); a log without it
+            // reads as before, so the format keeps its version.
+            7 => HostValue::Integer(self.sv()?),
             t => return Err(LogError(format!("unknown host value {t}"))),
         })
     }
@@ -1442,6 +1449,8 @@ mod tests {
                         HostValue::Number(1.5),
                         HostValue::Expat(2),
                         HostValue::Undefined,
+                        HostValue::Integer(i64::MIN),
+                        HostValue::Integer((1 << 53) + 1),
                     ],
                 },
                 Event::Callback {

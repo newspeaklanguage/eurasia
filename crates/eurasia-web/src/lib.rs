@@ -782,6 +782,11 @@ impl Host for WebHost {
             HostOp::New => 6,
             HostOp::InstanceOf => 7,
         };
+        if args.iter().any(|a| matches!(a, HostValue::Integer(_))) {
+            return Err(HostError::Raised(String::from(
+                "an integer beyond 2^53 cannot cross to JavaScript",
+            )));
+        }
         for a in args {
             imports::stage(a);
         }
@@ -899,6 +904,8 @@ mod imports {
                 HostValue::String(s) => ffi_arg_string(s.as_ptr(), s.len()),
                 HostValue::Ref(r) => ffi_arg_ref(*r),
                 HostValue::Expat(e) => ffi_arg_expat(*e),
+                // Refused before staging (Host::host_operation).
+                HostValue::Integer(n) => ffi_arg_number(*n as f64),
             }
         }
     }

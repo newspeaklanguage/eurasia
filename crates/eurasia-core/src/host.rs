@@ -29,6 +29,11 @@ pub enum HostValue {
     String(alloc::string::String),
     /// Any other host object: an index into the host's table.
     Ref(u32),
+    /// An integer beyond 2^53 in magnitude, exactly (Eastasia's FFI design,
+    /// section 4): native hosts have 64-bit integers that a Number would
+    /// round. Within 2^53 an integer crosses as a [`HostValue::Number`]
+    /// still. The web host takes none and makes none.
+    Integer(i64),
     /// To the host only: a Newspeak closure as a host-callable function, by
     /// its index in the VM's expat table. Calling it calls
     /// [`HostCallbacks::callback`].
@@ -246,12 +251,13 @@ pub trait Host {
         let _ = clearing;
     }
 
-    /// Output-only (FFI design, section 6): at a clearing point, the
-    /// references this host handed the VM (as [`HostValue::Ref`]) that no
-    /// Alien holds any more. The host may let go of their objects and reuse
-    /// their numbers: the program can never name them again. The program
-    /// does not observe it, so a recording does not log it, and a replay
-    /// ignores it. The default (a host with no objects) ignores it.
+    /// Output, not logged (Eastasia's FFI design, section 6): at a clearing
+    /// point, the host references that no Alien holds any more, among those
+    /// the VM was given since the last such report. The host may free them
+    /// and give their numbers out again. Reference numbers are opaque to the
+    /// program, which never observes this, so a recording does not log it
+    /// and a replay does not make it. A VM need not report at all; Eurasia
+    /// reports after a full collection. The default ignores it.
     fn released(&mut self, references: &[u32]) {
         let _ = references;
     }
