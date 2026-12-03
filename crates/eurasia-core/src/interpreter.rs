@@ -483,8 +483,12 @@ pub struct Vm {
     /// actors; a host function names one by its index. A released expat
     /// (`vm releaseExpat:`) is a tombstone, nil owned by [`RELEASED_EXPAT`],
     /// and its number is never reused while the host may still name it
-    /// (`EURASIA_EXPAT_LIFETIME_DESIGN_2026-12-02.md`, section 3).
+    /// (`EURASIA_EXPAT_LIFETIME_DESIGN_2026-12-02.md`, section 3). One the
+    /// host dropped ([`Host::dropped_expats`], section 4) is free, nil owned
+    /// by [`FREE_EXPAT`], and its number is given out again.
     expats: Vec<(Value, u32)>,
+    /// The free expat numbers, lowest first, rebuilt with the index.
+    free_expats: BTreeSet<u32>,
     /// Each live expat's number, by its object (bits) and owner, so that an
     /// object crossing again crosses as the same expat (section 3.2).
     /// Rebuilt whenever objects move ([`Vm::rebuild_expat_index`]).
@@ -634,6 +638,7 @@ impl Vm {
             current: 0,
             expats: Vec::new(),
             expat_index: BTreeMap::new(),
+            free_expats: BTreeSet::new(),
             callback_depth: 0,
             exhausted: None,
             host_references: BTreeSet::new(),
@@ -883,6 +888,7 @@ impl Vm {
     fn clearing_point(&mut self, full: bool, host: &mut dyn Host) -> gc::Statistics {
         match host.weak_clearing() {
             Some(clearing) => {
+                self.drop_expats(&clearing.dropped);
                 self.apply_clearing(&clearing.cleared);
                 let statistics = self.collect(Collection::KeepingWeak);
                 self.gc_counter = self.heap.allocation_counter();
@@ -892,6 +898,8 @@ impl Vm {
                 statistics
             }
             None => {
+                let dropped = host.dropped_expats();
+                self.drop_expats(&dropped);
                 let statistics = self.collect(if full {
                     Collection::Full
                 } else {
@@ -901,10 +909,7 @@ impl Vm {
                 host.weak_cleared(&crate::host::Clearing {
                     cleared: self.heap.take_cleared(),
                     next: self.gc_budget,
-                    // This tree's VM keeps every expat for good, so it asks
-                    // no host for drops (Host::dropped_expats); main's VM
-                    // frees them (expat lifetime design, section 4).
-                    dropped: alloc::vec::Vec::new(),
+                    dropped,
                 });
                 if full {
                     self.release_host_references(host);
@@ -916,13 +921,53 @@ impl Vm {
 
     /// Rebuilds [`Vm::expat_index`] from the table, after objects moved.
     fn rebuild_expat_index(&mut self) {
+        self.free_expats = self
+            .expats
+            .iter()
+            .enumerate()
+            .filter(|&(_, &(_, owner))| owner == FREE_EXPAT)
+            .map(|(i, _)| i as u32)
+            .collect();
         self.expat_index = self
             .expats
             .iter()
             .enumerate()
-            .filter(|&(_, &(_, owner))| owner != RELEASED_EXPAT)
+            .filter(|&(_, &(_, owner))| owner < FREE_EXPAT)
             .map(|(i, &(v, owner))| ((v.to_bits(), owner), i as u32))
             .collect();
+    }
+
+    /// Frees the expats the host says it can no longer enter through
+    /// ([`Host::dropped_expats`]; expat lifetime design, section 4): their
+    /// objects are no longer kept alive, and their numbers are given out
+    /// again. A released expat's tombstone is freed too. A number that names
+    /// no expat, or a free one, is ignored.
+    fn drop_expats(&mut self, dropped: &[u32]) {
+        let nil = self.nil();
+        for &id in dropped {
+            let Some(&(object, owner)) = self.expats.get(id as usize) else {
+                continue;
+            };
+            if owner == FREE_EXPAT {
+                continue;
+            }
+            if owner != RELEASED_EXPAT {
+                self.expat_index.remove(&(object.to_bits(), owner));
+            }
+            self.expats[id as usize] = (nil, FREE_EXPAT);
+            self.free_expats.insert(id);
+        }
+    }
+
+    /// The expats, for measuring: how many still name an object, and how
+    /// many numbers were ever given out (tombstones included).
+    pub fn expat_counts(&self) -> (usize, usize) {
+        let live = self
+            .expats
+            .iter()
+            .filter(|&&(_, owner)| owner < FREE_EXPAT)
+            .count();
+        (live, self.expats.len())
     }
 
     /// `vm releaseExpat: object`: makes the running actor's expat for
@@ -4383,8 +4428,16 @@ impl Vm {
                 if let Some(&id) = self.expat_index.get(&(v.to_bits(), owner)) {
                     return Ok(HostValue::Expat(id));
                 }
-                let id = self.expats.len() as u32;
-                self.expats.push((v, owner));
+                let id = match self.free_expats.pop_first() {
+                    Some(id) => {
+                        self.expats[id as usize] = (v, owner);
+                        id
+                    }
+                    None => {
+                        self.expats.push((v, owner));
+                        self.expats.len() as u32 - 1
+                    }
+                };
                 self.expat_index.insert((v.to_bits(), owner), id);
                 Ok(HostValue::Expat(id))
             }
@@ -6785,6 +6838,10 @@ impl Vm {
 /// actor, so a call through it answers [`HostError::Dead`].
 pub const RELEASED_EXPAT: u32 = u32::MAX;
 
+/// The owner of a free expat slot, one the host dropped
+/// ([`Host::dropped_expats`]): no actor, and its number is given out again.
+pub const FREE_EXPAT: u32 = u32::MAX - 1;
+
 impl HostCallbacks for Vm {
     /// A callback (design doc section 4). With a turn on the stack it is a
     /// sub-step of that turn, which only the expat's owning actor may run:
@@ -6801,7 +6858,7 @@ impl HostCallbacks for Vm {
         let Some(&(closure, owner)) = self
             .expats
             .get(expat as usize)
-            .filter(|&&(_, owner)| owner != RELEASED_EXPAT)
+            .filter(|&&(_, owner)| owner < FREE_EXPAT)
         else {
             return Err(HostError::Dead);
         };

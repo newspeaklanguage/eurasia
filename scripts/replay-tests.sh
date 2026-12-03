@@ -58,7 +58,7 @@ PRIMORDIALSOUP=${PRIMORDIALSOUP:-$EURASIA/../primordialsoup}
 P=$PRIMORDIALSOUP/newspeak
 OUT=$EURASIA/target/replay
 mkdir -p "$OUT"
-for image in target/kerneltests/base.eus target/reflection/debugger/base.eus target/web/js/base.eus target/web/cbprobe/base.eus; do
+for image in target/kerneltests/base.eus target/reflection/debugger/base.eus target/web/js/base.eus target/web/cbprobe/base.eus target/web/dropprobe/base.eus; do
   [ -f "$image" ] || { echo "$image is missing: run kernel-tests.sh, reflection-tests.sh and web-tests.sh first"; exit 1; }
 done
 cargo build -q --release -p eurasia-native
@@ -132,7 +132,16 @@ grep "replayed" "$OUT/replay.err"
 EURASIA_RECORD="$OUT/js.log" node web/run-node.mjs "$WASM" target/web/js/base.eus > "$OUT/js.txt" 2>&1 || true
 replays "$OUT/js.log" || { cat "$OUT/replay.err"; exit 1; }
 cmp "$OUT/js.txt" "$OUT/replayed.txt" || { echo "the JS tests replay printed differently"; exit 1; }
-echo "the kernel tests (with checkpoints) and the JS tests replay"
+EURASIA_RECORD="$OUT/drop.log" EURASIA_RECORD_EVERY=1000 node --expose-gc web/run-node.mjs "$WASM" target/web/dropprobe/base.eus > "$OUT/drop.txt" 2>&1 || true
+grep -q "^objects kept: 1$" "$OUT/drop.txt" || { cat "$OUT/drop.txt"; echo "the drop probe did not drop while recording"; exit 1; }
+replays "$OUT/drop.log" || { cat "$OUT/replay.err"; exit 1; }
+cmp "$OUT/drop.txt" "$OUT/replayed.txt" || { echo "the drop probe replay printed differently"; exit 1; }
+n=$(checkpoints "$OUT/drop.log")
+[ "${n:-0}" -gt 2 ] || { echo "the drop probe recording has too few checkpoints (${n:-0})"; exit 1; }
+for c in $(seq 0 $((n - 1))); do
+  replays "$OUT/drop.log" "$c" || { cat "$OUT/replay.err"; echo "the drop probe did not replay from checkpoint $c"; exit 1; }
+done
+echo "the kernel tests (with checkpoints), the JS tests and the expat drops (from the start and from each of $n checkpoints) replay"
 
 echo "== a checkpoint restored into a new host"
 mkdir -p "$OUT/restore"

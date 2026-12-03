@@ -42,9 +42,35 @@ function hostObjects(bytesAt, decoder, encoder, link) {
   let callArguments = [];
   // One function per expat, so that an object crossing again (the VM gives
   // it the same number) is the same function, as removeEventListener needs
-  // (expat lifetime design, section 3.2). Held strongly until the host can
-  // tell the VM a wrapper died (section 4).
-  const wrappers = [];
+  // (expat lifetime design, section 3.2). Held weakly: the wrapper must be
+  // the only thing here that names its number, so that once JavaScript has
+  // collected it nothing can enter the VM through that expat. Its number
+  // then goes on `dropped`, which the VM takes at its next clearing point
+  // (ffi_next_dropped, Host::dropped_expats; section 4), freeing the expat
+  // and giving the number out again. A wrapper made anew for a number
+  // whose old wrapper died (the object crossed again before the VM took
+  // the drop) takes the number off `dropped`, and the old wrapper's
+  // finalizer, should it run later, sees the live one and does nothing.
+  const wrappers = new Map();
+  const dropped = [];
+  const registry = new FinalizationRegistry((id) => {
+    if (wrappers.get(id)?.deref() === undefined) {
+      wrappers.delete(id);
+      dropped.push(id);
+    }
+  });
+  const wrapperFor = (id) => {
+    let f = wrappers.get(id)?.deref();
+    if (f === undefined) {
+      f = expat(id);
+      wrappers.set(id, new WeakRef(f));
+      registry.register(f, id);
+      const k = dropped.indexOf(id);
+      if (k >= 0) dropped.splice(k, 1);
+    }
+    return f;
+  };
+  link.wrappers = () => wrappers.size;
   const expat = (id) => function (...args) {
     callArguments = args;
     const idle = link.depth === 0;
@@ -93,7 +119,7 @@ function hostObjects(bytesAt, decoder, encoder, link) {
     ffi_arg_number: (x) => { staged.push(x); },
     ffi_arg_string: (ptr, len) => { staged.push(decoder.decode(bytesAt(ptr, len))); },
     ffi_arg_ref: (r) => { staged.push(refs[r]); },
-    ffi_arg_expat: (id) => { staged.push(wrappers[id] ??= expat(id)); },
+    ffi_arg_expat: (id) => { staged.push(wrapperFor(id)); },
     cb_arg_count: () => callArguments.length,
     cb_arg: (i) => answer(callArguments[i]),
     ffi_perform: (op, receiver) => {
@@ -113,6 +139,7 @@ function hostObjects(bytesAt, decoder, encoder, link) {
         if (r > 1 && r < refs.length && refs[r] !== undefined) { refs[r] = undefined; free.push(r); }
       }
     },
+    ffi_next_dropped: () => (dropped.length > 0 ? dropped.shift() : -1),
     ffi_result_number: () => number,
     ffi_result_string_length: () => string.length,
     ffi_result_string_copy: (ptr) => { bytesAt(ptr, string.length).set(string); },
@@ -255,6 +282,15 @@ export async function run(wasm, snapshot, { print = console.log, record, keep = 
       if (link.depth > 0) throw new Error('eurasia: the log cannot be taken while the VM runs');
       const n = vm.eurasia_log();
       return bytesAt(vm.eurasia_buffer_address(), n).slice();
+    },
+    // For measuring, between turns (null while the VM runs): the heap's
+    // objects and words, the collections so far, the expats that still
+    // name an object and the expat numbers ever given out, and the host
+    // references live.
+    stats: () => {
+      if (link.depth > 0) return null;
+      const [objects, words, collections, expats, expatNumbers] = [0, 1, 2, 3, 4].map((i) => vm.eurasia_heap_stat(i));
+      return { objects, words, collections, expats, expatNumbers, references: link.references() };
     },
   });
 

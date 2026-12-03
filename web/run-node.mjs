@@ -5,7 +5,9 @@
 // loader the browser uses (eurasia.mjs). Lines the program prints go to
 // stdout; the exit status is the program's (0 when the entry returns, 70 when
 // the VM fails). With EURASIA_WEB_STATS set, it reports on stderr how many
-// times the run waited for a timer, and how many host references were live. With EURASIA_RECORD set to a path, it
+// times the run waited for a timer and how many host references were live
+// when it first returned, and at exit how many expats and host references
+// were live. With EURASIA_RECORD set to a path, it
 // records the session (with a checkpoint after every EURASIA_RECORD_EVERY
 // allocations, default none; keeping the last EURASIA_RECORD_KEEP of them,
 // default all) and writes the log there when Node exits.
@@ -24,6 +26,14 @@ let controls = null;
 // At exit, when nothing more can run: callbacks may continue the session
 // after the run first returns.
 if (logPath) process.on('exit', () => { if (controls) writeFileSync(logPath, controls.log()); });
+// With EURASIA_WEB_STATS, the expats at exit: how many still name an object,
+// of the numbers ever given out (expat lifetime design, section 4).
+if (process.env.EURASIA_WEB_STATS) {
+  process.on('exit', () => {
+    const s = controls?.stats();
+    if (s) console.error(`eurasia: at exit, ${s.expats} expats live of ${s.expatNumbers} numbers; host references: ${s.references}`);
+  });
+}
 try {
   const result = await run(readFileSync(wasmPath), readFileSync(snapshotPath), {
     record: logPath ? Number(process.env.EURASIA_RECORD_EVERY ?? 0) : undefined,

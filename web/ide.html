@@ -160,7 +160,11 @@ body { margin: 0; background: #fff; }
       // A moment a replay stopped at (time travel, tier 2): the thread
       // there goes to the IDE's debugger.
       stopped: params.has('moment') && params.has('stopped'),
-      onStart: (c) => { controls = c; },
+      onStart: (c) => {
+        controls = c;
+        // For measuring from the console: heap, expats, host references.
+        window.eurasiaStats = () => controls.stats();
+      },
       // The IDE hands over a genesis image (Mirrors>>deliverImage:named:)
       // with a JSON request ({kind: 'bundle', name, hopscotch, images}): a
       // deployment from the IDE (DeploymentManager; build and deploy design,

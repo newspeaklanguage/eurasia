@@ -206,8 +206,9 @@ pub extern "C" fn eurasia_exit_code() -> i32 {
 }
 
 /// Heap statistics, for measuring (not for programs): `which` 0 is the
-/// number of objects, 1 the arena's words, 2 the collections so far; -1
-/// when there is no VM or it is running.
+/// number of objects, 1 the arena's words, 2 the collections so far, 3 the
+/// expats that still name an object, 4 the expat numbers ever given out
+/// (released ones included); -1 when there is no VM or it is running.
 #[unsafe(no_mangle)]
 pub extern "C" fn eurasia_heap_stat(which: u32) -> f64 {
     STATE
@@ -219,6 +220,8 @@ pub extern "C" fn eurasia_heap_stat(which: u32) -> f64 {
                 (Some(vm), 0) => vm.heap.len() as f64,
                 (Some(vm), 1) => vm.heap.words() as f64,
                 (Some(vm), 2) => vm.collections() as f64,
+                (Some(vm), 3) => vm.expat_counts().0 as f64,
+                (Some(vm), 4) => vm.expat_counts().1 as f64,
                 _ => -1.0,
             }
         })
@@ -765,6 +768,10 @@ impl Host for WebHost {
         imports::release(references);
     }
 
+    fn dropped_expats(&mut self) -> Vec<u32> {
+        imports::dropped()
+    }
+
     fn host_operation(
         &mut self,
         op: HostOp,
@@ -884,6 +891,7 @@ mod imports {
         fn cb_arg(i: u32) -> i32;
         fn ffi_perform(op: i32, receiver: u32) -> i32;
         fn ffi_release(ptr: *const u32, len: usize);
+        fn ffi_next_dropped() -> i32;
         fn ffi_result_number() -> f64;
         fn ffi_result_string_length() -> usize;
         fn ffi_result_string_copy(ptr: *mut u8);
@@ -931,6 +939,13 @@ mod imports {
     pub fn release(references: &[u32]) {
         // SAFETY: the host reads `len` numbers at `ptr` during the call.
         unsafe { ffi_release(references.as_ptr(), references.len()) }
+    }
+
+    /// The expats whose wrappers the host's collector freed since it was
+    /// last asked ([`Host::dropped_expats`]).
+    pub fn dropped() -> Vec<u32> {
+        // SAFETY: plain values.
+        core::iter::from_fn(|| u32::try_from(unsafe { ffi_next_dropped() }).ok()).collect()
     }
 
     /// Performs operation `op` on the object `receiver` refers to, with the
@@ -1076,6 +1091,11 @@ mod imports {
     /// Without a JavaScript host there is nothing to let go of.
     pub fn release(references: &[u32]) {
         let _ = references;
+    }
+
+    /// Without a JavaScript host nothing is dropped.
+    pub fn dropped() -> Vec<u32> {
+        Vec::new()
     }
 
     /// Without a JavaScript host every operation raises.

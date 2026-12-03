@@ -154,6 +154,29 @@ cat "$OUT/expatprobe/output.txt"
 printf 'kept by the host: true\nkept after release: false\nthe host calls the kept one: 3\n' \
   | cmp - "$OUT/expatprobe/output.txt" || { echo "a released expat did not let go"; exit 1; }
 
+echo "== dropped expats let go (EurasiaExpatDropProbe)"
+# An expat whose wrapper JavaScript collected is dropped at the next clearing
+# point (Host::dropped_expats; EURASIA_EXPAT_LIFETIME_DESIGN_2026-12-02.md,
+# section 4): of 1000 closures handed in turn to one JavaScript property, only
+# the last one's object stays, and a second 1000 take the freed numbers. The
+# control, without a JavaScript collection (nogc), keeps all of them.
+mkdir -p "$OUT/dropprobe"
+"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+  "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaExpatDropProbe.ns" \
+  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$OUT/dropprobe/genesis.eus" > "$OUT/dropprobe/package.log"
+(cd "$OUT/dropprobe" && "$EURASIA/target/release/eurasia" genesis.eus base.eus > /dev/null)
+for jit in 0 1; do
+  EURASIA_JIT=$jit EURASIA_WEB_STATS=1 node --expose-gc web/run-node.mjs "$WASM" "$OUT/dropprobe/base.eus" > "$OUT/dropprobe/output.txt" 2> "$OUT/dropprobe/stats.txt" || true
+  cat "$OUT/dropprobe/output.txt" "$OUT/dropprobe/stats.txt"
+  printf 'objects kept: 1\nthe kept closure answers: 10\nthe kept closure answers: 10\n' \
+    | cmp - "$OUT/dropprobe/output.txt" || { echo "dropped expats did not let go"; exit 1; }
+  NUMBERS=$(sed -n 's/^eurasia: at exit, [0-9]* expats live of \([0-9]*\) numbers.*/\1/p' "$OUT/dropprobe/stats.txt")
+  [ -n "$NUMBERS" ] && [ "$NUMBERS" -lt 1100 ] || { echo "dropped expat numbers were not given out again (${NUMBERS:-?})"; exit 1; }
+done
+node --expose-gc web/run-node.mjs "$WASM" "$OUT/dropprobe/base.eus" nogc > "$OUT/dropprobe/control.txt" 2>&1 || true
+grep -q "^objects kept: 1000$" "$OUT/dropprobe/control.txt" || { cat "$OUT/dropprobe/control.txt"; echo "the control let go without a JavaScript collection"; exit 1; }
+
 echo "== the JS FFI and callbacks: JSTesting and EurasiaHostTesting on wasm"
 # psoup's native VM cannot run these (a failing JS primitive halts it), so
 # they are not in the differential kernel tests: the kernel test runner is
