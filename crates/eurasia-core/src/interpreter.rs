@@ -2821,6 +2821,14 @@ impl Vm {
                 self.stack.push(answer);
                 Ok(None)
             }
+            // This tree's VM keeps every expat for good, so there is none
+            // to release (main's VM implements the expat lifetime design's
+            // step 1).
+            Outcome::ReleaseExpat(_) => {
+                let answer = self.roles.get(Role::False);
+                self.stack.push(answer);
+                Ok(None)
+            }
             Outcome::AllInstances(class) => {
                 // Only the instances the roots strongly reach, in the
                 // canonical order (Eastasia design, section 3.3): the

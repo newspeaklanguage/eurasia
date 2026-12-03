@@ -123,6 +123,7 @@ VMMirror	instance	spawn:	VmSpawn	139
 VMMirror	instance	currentActivation	CurrentActivation	100
 VMMirror	instance	definingActivationOf:	DefiningActivationOf	110
 VMMirror	instance	print:	VmPrint	20
+VMMirror	instance	releaseExpat:	VmReleaseExpat	182
 VMMirror	instance	exit:	VmExit	21
 VMMirror	instance	snapshot	VmSnapshot	90
 VMMirror	instance	writeBytes:toFile:	VmWriteFile	91
