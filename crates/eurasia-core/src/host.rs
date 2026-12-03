@@ -112,6 +112,10 @@ pub struct Clearing {
     pub cleared: alloc::vec::Vec<(u64, u32)>,
     /// The allocations from this clearing point to the next scheduled one.
     pub next: u64,
+    /// The expats the host dropped before this clearing point
+    /// ([`Host::dropped_expats`]), which the VM freed before collecting:
+    /// an input, since what they kept alive may then be cleared.
+    pub dropped: alloc::vec::Vec<u32>,
 }
 
 /// In [`Clearing::cleared`], in place of an index: the ephemeron was
@@ -236,6 +240,19 @@ pub trait Host {
     /// that the image was handed over; the default keeps nothing.
     fn deliver_image(&mut self, name: &str, bytes: &[u8]) {
         let _ = (name, bytes);
+    }
+
+    /// Asked at every clearing point at which the VM's collector decides,
+    /// before it collects (expat lifetime design, section 4): the expats
+    /// the host can no longer enter through, because whatever it had that
+    /// named them is gone (on the web, the wrapper function was collected).
+    /// The VM frees them, and may give their numbers out again, so a host
+    /// must never name a number it reported. A recording logs them in the
+    /// clearing ([`Clearing::dropped`]); a replay takes them from there,
+    /// and is not asked. The default (a host that never lets go) answers
+    /// none.
+    fn dropped_expats(&mut self) -> alloc::vec::Vec<u32> {
+        alloc::vec::Vec::new()
     }
 
     /// Asked at every clearing point: what to clear there, if this host

@@ -901,6 +901,10 @@ impl Vm {
                 host.weak_cleared(&crate::host::Clearing {
                     cleared: self.heap.take_cleared(),
                     next: self.gc_budget,
+                    // This tree's VM keeps every expat for good, so it asks
+                    // no host for drops (Host::dropped_expats); main's VM
+                    // frees them (expat lifetime design, section 4).
+                    dropped: alloc::vec::Vec::new(),
                 });
                 if full {
                     self.release_host_references(host);
