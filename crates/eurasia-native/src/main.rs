@@ -26,6 +26,16 @@
 //!   (`EURASIA_TIME_TRAVEL_DESIGN_2026-11-30.md`, section 6, tier 1). The
 //!   replayed output is printed first, so a live run prints what the
 //!   recorded run printed, as long as it does what it did.
+//! - `eurasia --stop LOG (--at-send SELECTOR [--hit N | --last-before
+//!   ALLOCATION] | --at-allocation ALLOCATION) [--save FILE] [--live]`
+//!   replays the log from its first checkpoint and stops inside a turn
+//!   (time travel, tier 2): at the `N`th activation (default the first) of
+//!   a method with that selector, at the last one before an allocation
+//!   count (reverse-continue: a counting replay, then the stop), or at the
+//!   first safepoint at an allocation count. A stop falls only where no
+//!   host operation is under way. `--save` writes the moment; `--live`
+//!   goes on from it with the thread stopped for the program's debugger
+//!   (`Vm::stop_for_debugger`). Exit status 3 when the log ends first.
 //! - `eurasia --events LOG` lists the log's top-level events and checkpoints
 //!   by position: the moments `--to` can stop at.
 //! - `eurasia --checkpoint LOG CHECKPOINT FILE` writes a log's checkpoint to
@@ -56,8 +66,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use eurasia_core::host::Host;
 use eurasia_core::replay::{Log, ReplayReport, record_run, replay_to};
-use eurasia_core::{BYTECODE_VERSION, Completion, KERNEL_VERSION, Vm, VmError};
-use eurasia_snapshot::{FORMAT_VERSION, MomentError, moment, read_checkpoint, write_image};
+use eurasia_core::{BYTECODE_VERSION, Completion, KERNEL_VERSION, StopRule, Vm, VmError};
+use eurasia_snapshot::{FORMAT_VERSION, MomentError, moment, read_checkpoint, stop, write_image};
 
 /// The command-line host: stdout, the system clocks, and the OS entropy
 /// source.
@@ -128,7 +138,7 @@ fn version() -> String {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: eurasia SNAPSHOT [ARGS...]\n       eurasia --record LOG [--checkpoint-every N] [--keep-checkpoints K] SNAPSHOT [ARGS...]\n       eurasia --replay LOG [CHECKPOINT] [--to POSITION [--save FILE] [--live]]\n       eurasia --events LOG\n       eurasia --checkpoint LOG CHECKPOINT FILE\n       eurasia --methods SNAPSHOT\n       eurasia --census SNAPSHOT\n       eurasia --version"
+        "usage: eurasia SNAPSHOT [ARGS...]\n       eurasia --record LOG [--checkpoint-every N] [--keep-checkpoints K] SNAPSHOT [ARGS...]\n       eurasia --replay LOG [CHECKPOINT] [--to POSITION [--save FILE] [--live]]\n       eurasia --events LOG\n       eurasia --stop LOG (--at-send SELECTOR [--hit N | --last-before ALLOCATION] | --at-allocation ALLOCATION) [--save FILE] [--live]\n       eurasia --checkpoint LOG CHECKPOINT FILE\n       eurasia --methods SNAPSHOT\n       eurasia --census SNAPSHOT\n       eurasia --version"
     );
     ExitCode::from(2)
 }
@@ -534,6 +544,121 @@ fn replay_whole(
     }
 }
 
+/// `--stop LOG (--at-send SELECTOR [--hit N | --last-before ALLOCATION] |
+/// --at-allocation ALLOCATION) [--save FILE] [--live]`: time travel, tier 2.
+fn stop_in_log(args: &[String]) -> Result<ExitCode, ExitCode> {
+    let Some(log_path) = args.first() else {
+        return Err(usage());
+    };
+    let mut selector = None;
+    let mut hit = None;
+    let mut last_before = None;
+    let mut at_allocation = None;
+    let mut save = None;
+    let mut live = false;
+    let number = |a: Option<&String>| a.and_then(|n| n.parse::<u64>().ok()).ok_or_else(usage);
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--at-send" => selector = Some(args.get(i + 1).ok_or_else(usage)?.clone()),
+            "--hit" => hit = Some(number(args.get(i + 1))?),
+            "--last-before" => last_before = Some(number(args.get(i + 1))?),
+            "--at-allocation" => at_allocation = Some(number(args.get(i + 1))?),
+            "--save" => save = Some(args.get(i + 1).ok_or_else(usage)?),
+            "--live" => {
+                live = true;
+                i += 1;
+                continue;
+            }
+            _ => return Err(usage()),
+        }
+        i += 2;
+    }
+    if selector.is_none() == at_allocation.is_none()
+        || (selector.is_some() && hit.is_some() && last_before.is_some())
+    {
+        return Err(usage());
+    }
+    let log = read_log(log_path)?;
+    let replay_error = |e: MomentError| {
+        eprintln!("eurasia: {e}");
+        match e {
+            MomentError::Diverged(_) => ExitCode::from(1),
+            _ => ExitCode::from(65),
+        }
+    };
+    // Reverse-continue: the last hit before the allocation, counted by a
+    // replay that stops there (the first pass), then the stop at it.
+    if let (Some(s), Some(before)) = (&selector, last_before) {
+        let rule = StopRule {
+            selector: Some(s.clone()),
+            hit: 0,
+            at_allocation: Some(before),
+        };
+        let counted = stop(&log, rule, gc_stress(), None).map_err(replay_error)?;
+        let n = counted.hits.iter().filter(|&&a| a < before).count() as u64;
+        if n == 0 {
+            eprintln!("eurasia: no send of {s} before allocation {before}");
+            return Ok(ExitCode::from(3));
+        }
+        eprintln!("eurasia: the last send of {s} before allocation {before} is hit {n}");
+        hit = Some(n);
+    }
+    let rule = StopRule {
+        selector: selector.clone(),
+        hit: if selector.is_some() {
+            hit.unwrap_or(1)
+        } else {
+            0
+        },
+        at_allocation,
+    };
+    let stopped = stop(&log, rule, gc_stress(), Some(echo)).map_err(replay_error)?;
+    let Some(image) = stopped.image else {
+        eprintln!(
+            "eurasia: the log ended before the stop ({} hits{})",
+            stopped.hits.len(),
+            selector
+                .as_deref()
+                .map(|s| format!(" of {s}"))
+                .unwrap_or_default()
+        );
+        return Ok(ExitCode::from(3));
+    };
+    match &selector {
+        Some(s) => eprintln!(
+            "eurasia: stopped at hit {} of {s}, allocation {}, log position {}",
+            stopped.hits.len(),
+            stopped.allocation,
+            stopped.position
+        ),
+        None => eprintln!(
+            "eurasia: stopped at allocation {}, log position {}",
+            stopped.allocation, stopped.position
+        ),
+    }
+    if let Some(path) = save {
+        std::fs::write(path, &image).map_err(|e| {
+            eprintln!("eurasia: cannot write {path}: {e}");
+            ExitCode::from(70)
+        })?;
+    }
+    if !live {
+        return Ok(ExitCode::SUCCESS);
+    }
+    // Live, stopped: the thread goes to the program's debugger (the restore
+    // handler's stoppedAt:).
+    let (mut vm, _) = load(log_path, &image)?;
+    vm.set_gc_stress(gc_stress());
+    vm.restored_into_new_host();
+    if let Err(why) = vm.stop_for_debugger() {
+        eprintln!("eurasia: cannot stop the thread for a debugger: {why}");
+        return Ok(ExitCode::from(70));
+    }
+    eprintln!("eurasia: going live, stopped");
+    Ok(exit_status(vm.continue_run(&mut new_host())))
+}
+
 /// `--events LOG`: the log's top-level events and checkpoints by position,
 /// the moments `--replay LOG --to POSITION` can stop at.
 fn list_events(args: &[String]) -> Result<ExitCode, ExitCode> {
@@ -572,6 +697,7 @@ fn main() -> ExitCode {
         Some("--record") => record(&args[2..]),
         Some("--replay") => replay_log(&args[2..]),
         Some("--events") => list_events(&args[2..]),
+        Some("--stop") => stop_in_log(&args[2..]),
         Some("--checkpoint") => extract(&args[2..]),
         Some("--methods") => list_methods(&args[2..]),
         Some("--census") => census(&args[2..]),

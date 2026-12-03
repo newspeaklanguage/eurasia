@@ -29,7 +29,7 @@
 </div>
 <script type="module">
   import { replayWorker } from './replay.mjs';
-  import { showTimeline, openMoment } from './timeline.mjs';
+  import { showTimeline, openMoment, openStop } from './timeline.mjs';
 
   const params = new URLSearchParams(location.search);
   const page = params.get('ide') || 'ide.html';
@@ -46,6 +46,7 @@
       showTimeline(replay.index, {
         title: name,
         open: (position) => openMoment(replay, position, page),
+        stop: (rule) => openStop(replay, rule, page),
         onClose: () => { replay.close(); replay = null; document.getElementById('choose').hidden = false; },
       });
     } catch (e) {

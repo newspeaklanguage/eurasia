@@ -345,6 +345,11 @@ impl Host for Recorder<'_> {
         self.inner.weak_cleared(clearing);
     }
 
+    // Not an event: the program never observes a release.
+    fn released(&mut self, references: &[u32]) {
+        self.inner.released(references);
+    }
+
     fn print(&mut self, text: &str) {
         self.log.events.push(Event::Print(String::from(text)));
         self.inner.print(text);
@@ -860,8 +865,11 @@ pub struct ReplayReport {
     /// The log position reached.
     pub position: u64,
     /// The first divergence, if any; `None` means the replay produced every
-    /// recorded output and consumed the whole log.
+    /// recorded output and consumed the whole log (or stopped).
     pub divergence: Option<Divergence>,
+    /// Whether the VM stopped at its stop rule ([`Vm::set_stop_rule`];
+    /// [`Vm::take_stopped`] has the moment), which ends the replay there.
+    pub stopped: bool,
 }
 
 /// Replays `log` on `vm` from event `position`. With `continuing`, `vm` was
@@ -902,12 +910,17 @@ pub fn replay_to(
             vm.set_clearing_budget(log.clearing_budget);
         }
     }
+    let mut stopped = false;
     if continuing {
         top_level_events += 1;
         let outcome = vm.continue_run(&mut r);
-        r.ended(&outcome);
+        if vm.has_stopped() {
+            stopped = true;
+        } else {
+            r.ended(&outcome);
+        }
     }
-    while r.divergence.is_none() {
+    while r.divergence.is_none() && !stopped {
         if let Some(to) = to
             && r.position >= to
         {
@@ -926,27 +939,37 @@ pub fn replay_to(
             Event::Start(args) => {
                 let args: Vec<&str> = args.iter().map(String::as_str).collect();
                 let outcome = vm.run(&mut r, &args);
-                r.ended(&outcome);
+                stopped = vm.has_stopped();
+                if !stopped {
+                    r.ended(&outcome);
+                }
             }
             Event::Resume => {
                 let outcome = vm.resume(&mut r);
-                r.ended(&outcome);
+                stopped = vm.has_stopped();
+                if !stopped {
+                    r.ended(&outcome);
+                }
             }
             Event::Idle { expat, args } => {
                 let result = vm.callback(&mut r, *expat, args);
-                r.idle_result(&result);
+                stopped = vm.has_stopped();
+                if !stopped {
+                    r.idle_result(&result);
+                }
             }
             _ => unreachable!("top-level events only"),
         }
     }
-    let stopped = to.is_some_and(|to| r.position == to);
-    if r.divergence.is_none() && !stopped && r.position < log.end() {
+    let at_stop = stopped || to.is_some_and(|to| r.position == to);
+    if r.divergence.is_none() && !at_stop && r.position < log.end() {
         r.diverge(String::from("nothing more"));
     }
     ReplayReport {
         top_level_events,
         position: r.position,
         divergence: r.divergence,
+        stopped,
     }
 }
 

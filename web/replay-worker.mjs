@@ -4,7 +4,8 @@
 // The Worker side of replay.mjs's replayWorker: the first message
 // ({id, wasm, log}) starts a replayer and answers the log's index; each
 // later one ({id, position, from}) answers the moment there (its bytes,
-// transferred), or {id, error}.
+// transferred), or ({id, stop: rule}) where that rule stops (replay.mjs's
+// stop), or {id, error}.
 
 import { replayer } from './replay.mjs';
 
@@ -12,7 +13,10 @@ let session = null;
 
 self.onmessage = async ({ data }) => {
   try {
-    if (data.position === undefined) {
+    if (data.stop !== undefined) {
+      const stopped = session.stop(data.stop);
+      self.postMessage({ id: data.id, value: stopped }, stopped.image ? [stopped.image.buffer] : []);
+    } else if (data.position === undefined) {
       session = await replayer(data.wasm, data.log);
       self.postMessage({ id: data.id, value: session.index });
     } else {

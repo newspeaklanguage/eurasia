@@ -458,7 +458,23 @@ pub struct Heap {
     pub(crate) full_due: bool,
     /// What the last collection cleared ([`Heap::take_cleared`]).
     pub(crate) cleared: Vec<(u64, u32)>,
+    /// The arena's word limit ([`Heap::word_limit`]); 0 is the default.
+    word_limit: usize,
+    /// The arena grew past its word limit: the next safepoint collects
+    /// in full ([`Heap::under_pressure`]).
+    pub(crate) pressure: bool,
 }
+
+/// The arena's default word limit. On a 32-bit target (wasm32) one vector
+/// cannot hold more than 2^31 bytes, and growing it copies it, so the old
+/// and the new arena are both in a 4 GB memory for a moment: 2^27 words
+/// (1 GB), with room to grow by a quarter past it while a collection is
+/// due. On a 64-bit target the limit is far beyond any heap Eurasia runs.
+#[cfg(target_pointer_width = "32")]
+pub const DEFAULT_WORD_LIMIT: usize = 1 << 27;
+/// The arena's default word limit (see the 32-bit one).
+#[cfg(not(target_pointer_width = "32"))]
+pub const DEFAULT_WORD_LIMIT: usize = 1 << 34;
 
 /// An entry of the code table: a method's bytecode, and the compiler's word
 /// for it: an activation count (0 or more), [`JIT_NEVER`], or a compiled
@@ -918,7 +934,62 @@ impl Heap {
             }
     }
 
+    /// The arena's word limit. Past it, the arena still grows (by a
+    /// quarter of the limit at a time), but [`Heap::under_pressure`]
+    /// says so, and the VM collects at its next safepoint, outside the
+    /// collection schedule; if the live objects alone come near the limit,
+    /// the VM stops with [`crate::VmError::OutOfMemory`] rather than grow
+    /// until the memory is exhausted.
+    pub fn word_limit(&self) -> usize {
+        if self.word_limit == 0 {
+            DEFAULT_WORD_LIMIT
+        } else {
+            self.word_limit
+        }
+    }
+
+    /// Sets [`Heap::word_limit`] (tests set a small one).
+    pub fn set_word_limit(&mut self, words: usize) {
+        self.word_limit = words;
+    }
+
+    /// Whether the arena is past its word limit.
+    pub fn under_pressure(&self) -> bool {
+        self.pressure || self.words.len() > self.word_limit()
+    }
+
+    /// Room in the arena for `n` more words. Growth doubles the arena up
+    /// to its word limit; past it, it grows by a quarter of the limit and
+    /// notes the pressure. Memory the host cannot give is a panic that
+    /// says so (the VM collects before it comes to that).
+    #[inline]
+    fn reserve_words(&mut self, n: usize) {
+        if self.words.capacity() - self.words.len() < n {
+            self.grow_words(n);
+        }
+    }
+
+    #[cold]
+    fn grow_words(&mut self, n: usize) {
+        let len = self.words.len();
+        let need = len.saturating_add(n);
+        let limit = self.word_limit();
+        let capacity = self.words.capacity();
+        let target = if need <= limit {
+            need.max(capacity.saturating_mul(2)).max(1 << 10).min(limit)
+        } else {
+            self.pressure = true;
+            need.max(capacity.saturating_add(limit / 4))
+        };
+        if self.words.try_reserve_exact(target - len).is_err()
+            && self.words.try_reserve_exact(n).is_err()
+        {
+            panic!("out of memory: the heap cannot grow past {len} words");
+        }
+    }
+
     fn push(&mut self, hash: u64, class: Value, flags: u8, space: Space, body: Body) -> Value {
+        self.reserve_words(Heap::words_for(&body));
         let o = self.words.len();
         let v = Value::reference(o as u64).expect("arena offset in the reference range");
         // The header, with the size patched in once the contents are known;
@@ -1061,6 +1132,7 @@ impl Heap {
         copied: &[Value],
     ) -> Value {
         self.next_seq += 1;
+        self.reserve_words(HEADER + C_COPIED + copied.len());
         let o = self.words.len();
         self.words.push(class);
         self.words.push(Value::from_bits(0));
@@ -1136,6 +1208,7 @@ impl Heap {
         fill: impl FnOnce(&mut Vec<Value>),
     ) -> Value {
         self.next_seq += 1;
+        self.reserve_words(HEADER + n);
         let o = self.words.len();
         self.words.push(class);
         self.words.push(Value::from_bits(0));
@@ -1222,6 +1295,19 @@ impl Heap {
     pub(crate) fn byte_range(&self, o: usize) -> core::ops::Range<usize> {
         let at = small_of(self.words[o + HEADER]) as usize;
         at..at + meta_size(self.words[o + 2])
+    }
+
+    /// Calls `f` with every object, in arena order, without making a list
+    /// of them (the heap must not change meanwhile; [`Heap::objects`] when
+    /// it must).
+    pub fn for_each_object(&self, mut f: impl FnMut(Value)) {
+        let mut o = 0;
+        while o < self.words.len() {
+            if self.code_at(o) != Code::Filler {
+                f(Value::reference(o as u64).expect("in range"));
+            }
+            o += self.object_words(o);
+        }
     }
 
     /// Every object, in arena order (allocation order but for moved
@@ -2011,6 +2097,7 @@ impl Heap {
         let hash = self.words[o + 1];
         let (flags, space) = (meta_flags(m), meta_space(m));
         self.words[o + 2] = meta(Code::Filler, 0, Space::Actor(0), meta_size(m));
+        self.reserve_words(HEADER + slots.len());
         let n = self.words.len();
         let moved = Value::reference(n as u64).expect("in range");
         self.words.push(class);

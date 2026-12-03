@@ -7,6 +7,11 @@
 // returns, and this loader resumes it from a JavaScript timer, so the
 // browser's event loop keeps running. Works in browsers and in Node.
 
+// A VM panic (a trap) shows the whole wasm stack, not Chrome's first ten
+// frames, which end before the code that panicked (a crash report of
+// 2026-12-02 stopped at the allocator).
+Error.stackTraceLimit = Math.max(Error.stackTraceLimit ?? 10, 200);
+
 const RETURNED = 0;
 const EXITED = 1;
 const WAITING = 2;
@@ -19,7 +24,10 @@ const FAILED = -1;
 // tag, whose payload ffi_result_number and ffi_result_string_copy read:
 // 0 undefined, 1 null, 2 Boolean, 3 number, 4 string, 5 reference, 6 the
 // host raised (the payload describes the exception), 7 a dead reference.
-// The table only grows, as psoup's does; reclaiming it is open.
+// At a clearing point the VM tells which references no Alien holds any more
+// (ffi_release, Host::released): their slots let go of their objects and
+// are reused, since the program can never name them again. `link.references`
+// answers how many references are live (for tests).
 //
 // A Newspeak closure crosses as an expat: a function that calls the VM
 // (eurasia_callback), which reads the call's arguments (cb_arg_count,
@@ -29,7 +37,14 @@ const FAILED = -1;
 // idle (afterIdleCallback), so that the sends it queued run.
 function hostObjects(bytesAt, decoder, encoder, link) {
   const refs = [undefined, globalThis];
+  const free = [];
+  link.references = () => refs.length - 2 - free.length;
   let callArguments = [];
+  // One function per expat, so that an object crossing again (the VM gives
+  // it the same number) is the same function, as removeEventListener needs
+  // (expat lifetime design, section 3.2). Held strongly until the host can
+  // tell the VM a wrapper died (section 4).
+  const wrappers = [];
   const expat = (id) => function (...args) {
     callArguments = args;
     const idle = link.depth === 0;
@@ -55,7 +70,10 @@ function hostObjects(bytesAt, decoder, encoder, link) {
       case 'boolean': number = v ? 1 : 0; return 2;
       case 'number': number = v; return 3;
       case 'string': string = encoder.encode(v); return 4;
-      default: refs.push(v); number = refs.length - 1; return 5;
+      default:
+        if (free.length > 0) { number = free.pop(); refs[number] = v; }
+        else { refs.push(v); number = refs.length - 1; }
+        return 5;
     }
   };
   const operations = [
@@ -75,7 +93,7 @@ function hostObjects(bytesAt, decoder, encoder, link) {
     ffi_arg_number: (x) => { staged.push(x); },
     ffi_arg_string: (ptr, len) => { staged.push(decoder.decode(bytesAt(ptr, len))); },
     ffi_arg_ref: (r) => { staged.push(refs[r]); },
-    ffi_arg_expat: (id) => { staged.push(expat(id)); },
+    ffi_arg_expat: (id) => { staged.push(wrappers[id] ??= expat(id)); },
     cb_arg_count: () => callArguments.length,
     cb_arg: (i) => answer(callArguments[i]),
     ffi_perform: (op, receiver) => {
@@ -89,6 +107,12 @@ function hostObjects(bytesAt, decoder, encoder, link) {
         return 6;
       }
     },
+    ffi_release: (ptr, len) => {
+      const released = new Uint32Array(bytesAt(ptr, len * 4).slice().buffer);
+      for (const r of released) {
+        if (r > 1 && r < refs.length && refs[r] !== undefined) { refs[r] = undefined; free.push(r); }
+      }
+    },
     ffi_result_number: () => number,
     ffi_result_string_length: () => string.length,
     ffi_result_string_copy: (ptr) => { bytesAt(ptr, string.length).set(string); },
@@ -98,7 +122,9 @@ function hostObjects(bytesAt, decoder, encoder, link) {
 // Runs `snapshot` (bytes) on the VM in `wasm` (bytes or a compiled
 // WebAssembly.Module). `print` receives each line the program prints.
 // Answers a promise of {status: 'returned', resumes} or {status: 'exited',
-// code, resumes}, where resumes counts the waits for a timer;
+// code, resumes}, where resumes counts the waits for a timer (both also give
+// `compiled`, the methods compiled, and `references`, the host references
+// live when the run returned);
 // a VM failure rejects it with an Error. A snapshot that is a checkpoint
 // (M7) is restored into this host and continues where it was taken.
 //
@@ -126,7 +152,7 @@ function hostObjects(bytesAt, decoder, encoder, link) {
 // `files`, when given ({read(path) -> bytes, write(path, bytes)}: Node's),
 // serves the program's file input and output (`vm readFile:`,
 // `vm writeBytes:toFile:`); without it they fail (a page has no files).
-export async function run(wasm, snapshot, { print = console.log, record, keep = 0, jit = 0, names = false, gcStress = 0, args = [], files, onStart, onSaveImage, onDeliverImage } = {}) {
+export async function run(wasm, snapshot, { print = console.log, record, keep = 0, jit = 0, names = false, gcStress = 0, args = [], files, stopped = false, onStart, onSaveImage, onDeliverImage } = {}) {
   let memory = null;
   const link = { exports: null, depth: 0, afterIdleCallback: () => {} };
   const decoder = new TextDecoder();
@@ -218,6 +244,8 @@ export async function run(wasm, snapshot, { print = console.log, record, keep = 
   // Compiled methods named in profiles (Mixin>>selector).
   if (names) vm.eurasia_jit_names(1);
   if (gcStress > 0) vm.eurasia_gc_stress(gcStress);
+  // A moment a replay stopped at: its thread goes to the debugger.
+  if (stopped) vm.eurasia_stop_on_start();
   for (const a of args) {
     const bytes = encoder.encode(a);
     bytesAt(vm.eurasia_add_arg(bytes.length), bytes.length).set(bytes);
@@ -242,10 +270,10 @@ export async function run(wasm, snapshot, { print = console.log, record, keep = 
     const settle = (status) => {
       switch (status) {
         case RETURNED:
-          resolve({ status: 'returned', resumes, compiled: link.compiled ?? 0 });
+          resolve({ status: 'returned', resumes, compiled: link.compiled ?? 0, references: link.references() });
           return;
         case EXITED:
-          resolve({ status: 'exited', code: vm.eurasia_exit_code(), resumes, compiled: link.compiled ?? 0 });
+          resolve({ status: 'exited', code: vm.eurasia_exit_code(), resumes, compiled: link.compiled ?? 0, references: link.references() });
           return;
         case WAITING: {
           const delay = (vm.eurasia_wakeup_nanos() - performance.now() * 1e6) / 1e6;

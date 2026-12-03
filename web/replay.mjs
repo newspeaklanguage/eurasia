@@ -55,6 +55,23 @@ export async function replayer(wasm, log) {
   return {
     index,
     moment: (position, from = -1) => answer(vm.eurasia_moment(position, from)),
+    // Time travel, tier 2: replays from the log's first checkpoint until
+    // the rule stops it: the `hit`th send of `selector` (from 1), the last
+    // one before allocation count `lastBefore` (reverse-continue), or the
+    // first safepoint at allocation count `atAllocation`. Answers {image,
+    // allocation, position, hits, hit}: image is the moment (null when the
+    // log ended first), hit the number of the send stopped at. Throws on a
+    // divergence.
+    stop: ({ selector = '', hit = 1, lastBefore = -1, atAllocation = -1 } = {}) => {
+      const text = new TextEncoder().encode(selector);
+      const to = vm.eurasia_buffer(text.length);
+      new Uint8Array(vm.memory.buffer, to, text.length).set(text);
+      const n = vm.eurasia_stop(hit, lastBefore, atAllocation);
+      const [allocation, position, hits, at] = [0, 1, 2, 3].map((i) => vm.eurasia_stop_info(i));
+      const info = { allocation, position, hits, hit: at };
+      if (n === -2) return { image: null, ...info, why: decoder.decode(bufferBytes(vm.eurasia_buffer_length())) };
+      return { image: answer(n), ...info };
+    },
   };
 }
 
@@ -82,6 +99,7 @@ export function replayWorker(wasm, log) {
   return started.then((index) => ({
     index,
     moment: (position, from = -1) => ask({ position, from }),
+    stop: (rule) => ask({ stop: rule }),
     close: () => worker.terminate(),
   }));
 }

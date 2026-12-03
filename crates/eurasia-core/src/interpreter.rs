@@ -87,6 +87,34 @@ pub enum VmError {
     /// The host asked the VM to stop ([`Host::interrupted`]): a replay that
     /// diverged.
     Interrupted,
+    /// The live objects came near the arena's word limit
+    /// ([`crate::Heap::word_limit`]) and a full collection did not free
+    /// enough: the VM stops rather than exhaust the host's memory. It
+    /// stays stopped: every later run or callback fails the same way.
+    OutOfMemory {
+        /// The words live after the collection.
+        live: usize,
+        /// The word limit.
+        limit: usize,
+    },
+    /// A replay reached its stop ([`Vm::set_stop_rule`]); the moment is
+    /// [`Vm::take_stopped`]'s.
+    Stopped,
+}
+
+/// Where a replay stops (time travel, tier 2; newspeak's
+/// `EURASIA_TIME_TRAVEL_DESIGN_2026-11-30.md`, section 7):
+/// [`Vm::set_stop_rule`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StopRule {
+    /// Count the activations of methods with this selector (hits), where a
+    /// stop may fall.
+    pub selector: Option<String>,
+    /// Stop at the hit with this number (from 1); 0: only count them.
+    pub hit: u64,
+    /// Stop at the first safepoint, where a stop may fall, at which the
+    /// allocation counter has reached this.
+    pub at_allocation: Option<u64>,
 }
 
 impl fmt::Display for VmError {
@@ -115,6 +143,11 @@ impl fmt::Display for VmError {
             VmError::StepLimitReached => write!(f, "step limit reached"),
             VmError::MissingUpcall(role) => write!(f, "the image has no method for {role}"),
             VmError::Interrupted => write!(f, "interrupted by the host"),
+            VmError::OutOfMemory { live, limit } => write!(
+                f,
+                "out of memory: {live} words live after a full collection, of a limit of {limit}"
+            ),
+            VmError::Stopped => write!(f, "stopped at the replay's stop"),
         }
     }
 }
@@ -445,15 +478,40 @@ pub struct Vm {
     actors: Vec<Actor>,
     /// The running actor.
     current: usize,
-    /// Expats (operation list, section 10): closures the host may call, with
-    /// their owning actors; a host function names one by its index. The
-    /// table only grows, as psoup's does; expat lifetime is open.
+    /// Expats (operation list, section 10): objects the host holds by
+    /// reference (today closures, which it may call), with their owning
+    /// actors; a host function names one by its index. A released expat
+    /// (`vm releaseExpat:`) is a tombstone, nil owned by [`RELEASED_EXPAT`],
+    /// and its number is never reused while the host may still name it
+    /// (`EURASIA_EXPAT_LIFETIME_DESIGN_2026-12-02.md`, section 3).
     expats: Vec<(Value, u32)>,
+    /// Each live expat's number, by its object (bits) and owner, so that an
+    /// object crossing again crosses as the same expat (section 3.2).
+    /// Rebuilt whenever objects move ([`Vm::rebuild_expat_index`]).
+    expat_index: BTreeMap<(u64, u32), u32>,
     /// Callbacks now running, nested.
     callback_depth: usize,
+    /// The VM ran out of memory ([`VmError::OutOfMemory`]), and stays
+    /// stopped.
+    exhausted: Option<VmError>,
+    /// The host references this VM was handed (every [`HostValue::Ref`]
+    /// it made an Alien of, but the host's undefined and global objects)
+    /// and has not yet released ([`Host::released`]). Not part of an image:
+    /// a restore into a new host kills its Aliens, and a VM restored
+    /// otherwise (a replay's) releases only what it was handed since.
+    host_references: BTreeSet<u32>,
     /// Whether the innermost callback runs with no turn under it (see
     /// [`Vm::run_callback_frames`]).
     callback_idle: bool,
+    /// Time travel, tier 2: the stop a replay watches for, the allocation
+    /// counts at the rule's selector's hits so far, and the moment once it
+    /// stopped ([`Vm::set_stop_rule`]).
+    stop_rule: Option<alloc::boxed::Box<StopRule>>,
+    /// Restored from a moment taken in an idle callback: the bottom frame
+    /// is the callback boundary, whose return ends it (see the event loop).
+    restored_in_idle_callback: bool,
+    stop_hits: Vec<u64>,
+    stopped: Option<Vec<u8>>,
     /// Commits so far (`vm programVersion`).
     program_version: u64,
     /// The checkpoint policy (`vm checkpointPolicy:`): a checkpoint at the
@@ -575,8 +633,15 @@ impl Vm {
             actors: Vec::new(),
             current: 0,
             expats: Vec::new(),
+            expat_index: BTreeMap::new(),
             callback_depth: 0,
+            exhausted: None,
+            host_references: BTreeSet::new(),
             callback_idle: false,
+            stop_rule: None,
+            restored_in_idle_callback: false,
+            stop_hits: Vec::new(),
+            stopped: None,
             program_version: 0,
             checkpoint_every: 0,
             last_checkpoint: 0,
@@ -823,6 +888,7 @@ impl Vm {
                 self.gc_counter = self.heap.allocation_counter();
                 self.gc_budget = clearing.next.max(1);
                 self.safepoint_at = 0;
+                self.release_host_references(host);
                 statistics
             }
             None => {
@@ -836,8 +902,78 @@ impl Vm {
                     cleared: self.heap.take_cleared(),
                     next: self.gc_budget,
                 });
+                if full {
+                    self.release_host_references(host);
+                }
                 statistics
             }
+        }
+    }
+
+    /// Rebuilds [`Vm::expat_index`] from the table, after objects moved.
+    fn rebuild_expat_index(&mut self) {
+        self.expat_index = self
+            .expats
+            .iter()
+            .enumerate()
+            .filter(|&(_, &(_, owner))| owner != RELEASED_EXPAT)
+            .map(|(i, &(v, owner))| ((v.to_bits(), owner), i as u32))
+            .collect();
+    }
+
+    /// `vm releaseExpat: object`: makes the running actor's expat for
+    /// `object` a tombstone, so that the host can no longer reach `object`
+    /// through it and it no longer keeps `object` alive. Its number is not
+    /// reused: the host may still hold a function that names it, and a
+    /// call through that must fail ([`HostError::Dead`]), not run another
+    /// object (expat lifetime design, section 3.1). Answers whether there
+    /// was such an expat.
+    fn release_expat(&mut self, object: Value) -> bool {
+        let Some(id) = self
+            .expat_index
+            .remove(&(object.to_bits(), self.current as u32))
+        else {
+            return false;
+        };
+        let nil = self.nil();
+        self.expats[id as usize] = (nil, RELEASED_EXPAT);
+        true
+    }
+
+    /// After a full collection at a clearing point (FFI design, section 6,
+    /// as in Eastasia): tells the host which of the references it handed
+    /// this VM no Alien holds any more ([`Host::released`]), so that it can
+    /// let go of their objects. Only a full collection leaves the heap
+    /// holding nothing but live objects, so only it can tell. The program
+    /// never sees a reference again once no Alien holds it, so the host
+    /// may reuse its number; and since the program never observes a
+    /// release, a recording does not log it.
+    fn release_host_references(&mut self, host: &mut dyn Host) {
+        if self.host_references.is_empty() {
+            return;
+        }
+        let mut alive = BTreeSet::new();
+        let (heap, roles) = (&self.heap, &self.roles);
+        heap.for_each_object(|v| {
+            if let Some(r) = natives::alien_reference_in(heap, roles, v) {
+                alive.insert(r);
+            }
+        });
+        let (kept, released): (BTreeSet<u32>, Vec<u32>) = {
+            let mut kept = BTreeSet::new();
+            let mut released = Vec::new();
+            for &r in &self.host_references {
+                if alive.contains(&r) {
+                    kept.insert(r);
+                } else {
+                    released.push(r);
+                }
+            }
+            (kept, released)
+        };
+        self.host_references = kept;
+        if !released.is_empty() {
+            host.released(&released);
         }
     }
 
@@ -884,6 +1020,33 @@ impl Vm {
     /// A collection the allocation budget schedules: minor, unless a full
     /// one is due (EURASIA_NURSERY_DESIGN_2026-11-19.md section 2). Under
     /// stress, every fourth is full, so that both kinds run.
+    /// The arena is past its word limit ([`Heap::under_pressure`]): a
+    /// full collection outside the schedule, which, like a checkpoint's,
+    /// clears no weak reference and does not move the clearing clock (a
+    /// recording's clearing points stay where the schedule put them). If
+    /// the live objects then take more than three quarters of the limit,
+    /// the VM is out of memory ([`VmError::OutOfMemory`]), for good.
+    fn relieve_pressure(&mut self) -> Result<(), VmError> {
+        if let Some(e) = &self.exhausted {
+            return Err(e.clone());
+        }
+        self.collect(Collection::KeepingWeak);
+        self.heap.pressure = false;
+        let (live, limit) = (self.heap.words.len(), self.heap.word_limit());
+        if live > limit / 4 * 3 {
+            let e = VmError::OutOfMemory { live, limit };
+            self.exhausted = Some(e.clone());
+            self.heap.pressure = true;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Sets the arena's word limit ([`Heap::word_limit`]).
+    pub fn set_word_limit(&mut self, words: usize) {
+        self.heap.set_word_limit(words);
+    }
+
     fn scheduled_collection(&mut self, host: &mut dyn Host) -> gc::Statistics {
         let full = self.heap.full_collection_due()
             || (self.gc_stress.is_some() && self.collections % 4 == 3);
@@ -901,6 +1064,7 @@ impl Vm {
         for e in &mut self.expats {
             e.0 = fwd.forward(e.0);
         }
+        self.rebuild_expat_index();
         for a in &mut self.actors {
             a.message_loop = fwd.forward(a.message_loop);
             for v in a.mailbox.iter_mut() {
@@ -1146,6 +1310,7 @@ impl Vm {
             .collect();
         vm.current = state.current as usize;
         vm.expats = state.expats;
+        vm.rebuild_expat_index();
         // The VM's selector names are static strings; a restored VM's are
         // the checkpoint's, kept for its life.
         vm.symbols = state
@@ -1163,6 +1328,8 @@ impl Vm {
         vm.checkpoint_every = state.checkpoint_every;
         vm.last_checkpoint = state.last_checkpoint;
         vm.clock = state.clock;
+        let boundary = vm.roles.get(Role::CallbackDispatchMethod);
+        vm.restored_in_idle_callback = vm.frames.first().is_some_and(|f| f.method == boundary);
         vm
     }
 
@@ -1204,7 +1371,10 @@ impl Vm {
         if self.checkpoint_pending && !in_callback {
             return 0;
         }
-        let gc = self.gc_counter.saturating_add(self.gc_budget);
+        let gc = self
+            .gc_counter
+            .saturating_add(self.gc_budget)
+            .min(self.stop_allocation());
         let checkpoint = if self.checkpoint_every == 0 || in_callback {
             u64::MAX
         } else {
@@ -1258,6 +1428,11 @@ impl Vm {
     /// Queues a turn that sends `selector` to the restore handler (role 40),
     /// if the program set one.
     fn notify_restore_handler(&mut self, selector: &'static str) {
+        self.notify_restore_handler_with(selector, Vec::new());
+    }
+
+    /// [`Vm::notify_restore_handler`], with arguments.
+    fn notify_restore_handler_with(&mut self, selector: &'static str, arguments: Vec<Value>) {
         let nil = self.nil();
         let handler = self.roles.get(Role::RestoreHandler);
         if handler != nil && !self.actors.is_empty() {
@@ -1265,11 +1440,11 @@ impl Vm {
             let array_class = self.roles.get(Role::ArrayClass);
             let space = Space::Actor(0);
             // A packet: receiver, selector, resolver, then the arguments.
-            let packet = self.heap.allocate(
-                array_class,
-                space,
-                Body::Array(alloc::vec![handler, selector, nil]),
-            );
+            let mut packet_slots = alloc::vec![handler, selector, nil];
+            packet_slots.extend(arguments);
+            let packet = self
+                .heap
+                .allocate(array_class, space, Body::Array(packet_slots));
             self.actors[0].mailbox.push_back(packet);
         }
     }
@@ -1384,6 +1559,123 @@ impl Vm {
         indices
     }
 
+    /// Time travel, tier 2 (newspeak's
+    /// `EURASIA_TIME_TRAVEL_DESIGN_2026-11-30.md`, section 7): the stop a
+    /// replay watches for, or none. Clears the hits counted so far. A stop
+    /// falls only where no host operation is under way (a turn, or a
+    /// callback from the host while the VM was idle), so that its moment,
+    /// a checkpoint, can be restored; a hit elsewhere is not counted.
+    pub fn set_stop_rule(&mut self, rule: Option<StopRule>) {
+        self.stop_rule = rule.map(alloc::boxed::Box::new);
+        self.stop_hits.clear();
+        self.safepoint_at = 0;
+    }
+
+    /// The allocation count at each hit of the stop rule's selector so far.
+    pub fn stop_hits(&self) -> &[u64] {
+        &self.stop_hits
+    }
+
+    /// The moment the replay stopped at (a checkpoint), once, after the run
+    /// ended with [`VmError::Stopped`].
+    pub fn take_stopped(&mut self) -> Option<Vec<u8>> {
+        self.stopped.take()
+    }
+
+    /// Whether the run stopped at its stop.
+    pub fn has_stopped(&self) -> bool {
+        self.stopped.is_some()
+    }
+
+    /// The allocation counter: the clock of moments within a turn.
+    pub fn allocations(&self) -> u64 {
+        self.heap.allocation_counter()
+    }
+
+    /// Whether a stop may fall here: no host operation under way.
+    fn may_stop(&self) -> bool {
+        self.callback_depth == 0 || (self.callback_depth == 1 && self.callback_idle)
+    }
+
+    /// The allocation count the stop rule stops at, if any (else the end of
+    /// time), for [`Vm::next_safepoint`].
+    fn stop_allocation(&self) -> u64 {
+        self.stop_rule
+            .as_deref()
+            .and_then(|r| r.at_allocation)
+            .unwrap_or(u64::MAX)
+    }
+
+    fn stop_due(&self) -> bool {
+        self.stop_rule.is_some()
+            && self.heap.allocation_counter() >= self.stop_allocation()
+            && self.may_stop()
+    }
+
+    /// A method just activated (its frame on top): a hit if its selector is
+    /// the rule's, and the stop if it is the hit the rule names.
+    fn stop_at_activation(&mut self, method: Value) -> Result<(), VmError> {
+        let Some(rule) = self.stop_rule.as_deref() else {
+            return Ok(());
+        };
+        let (Some(selector), hit) = (rule.selector.as_deref(), rule.hit) else {
+            return Ok(());
+        };
+        if !self.may_stop() {
+            return Ok(());
+        }
+        let matches = self
+            .heap
+            .method(method)
+            .and_then(|m| self.heap.string_bytes(m.selector()))
+            .is_some_and(|b| b == selector.as_bytes());
+        if !matches {
+            return Ok(());
+        }
+        self.stop_hits.push(self.heap.allocation_counter());
+        if hit != 0 && self.stop_hits.len() as u64 == hit {
+            return Err(self.stop_now());
+        }
+        Ok(())
+    }
+
+    /// Takes the moment (a checkpoint, the frames as they are) and ends the
+    /// rule: the run then ends with [`VmError::Stopped`].
+    fn stop_now(&mut self) -> VmError {
+        let Some(write) = self.snapshot_writer else {
+            return VmError::Malformed("a stop needs a snapshot writer");
+        };
+        let (heap, roles, state) = self.checkpoint_image();
+        self.stopped = Some(write(&heap, &roles, Some(&state)));
+        self.stop_rule = None;
+        VmError::Stopped
+    }
+
+    /// Restored from a moment a replay stopped at (time travel, tier 2):
+    /// the thread that was running there stops for the debugger. Its frames
+    /// leave the stack, each becoming a detached activation (as an unhandled
+    /// exception's do), and the restore handler is sent `stoppedAt:` with
+    /// the top one, in a turn of its own after `restored`
+    /// ([`Vm::restored_into_new_host`] first). Refused, changing nothing,
+    /// when there is no thread, or no restore handler to hand it to (the
+    /// program set none: `Actors>>whenRestored:`).
+    pub fn stop_for_debugger(&mut self) -> Result<(), &'static str> {
+        let Some(top) = self.frames.len().checked_sub(1) else {
+            return Err("no thread was running at the moment");
+        };
+        if self.roles.get(Role::RestoreHandler) == self.nil() || self.actors.is_empty() {
+            return Err(
+                "the program has no restore handler (Actors>>whenRestored:) to hand the stopped thread to",
+            );
+        }
+        let activation = self.ensure_activation(top);
+        self.detach_all_frames();
+        self.stack.clear();
+        self.restored_in_idle_callback = false;
+        self.notify_restore_handler_with("stoppedAt:", alloc::vec![activation]);
+        Ok(())
+    }
+
     /// Supplies the snapshot writer that `vm snapshot` uses.
     pub fn set_snapshot_writer(&mut self, writer: SnapshotWriter) {
         self.snapshot_writer = Some(writer);
@@ -1481,6 +1773,20 @@ impl Vm {
                         }
                         continue;
                     }
+                    // A restored moment taken in an idle callback: its bottom
+                    // frame, the callback boundary, has returned. As at an
+                    // idle callback's end (Vm::callback), the answer has no
+                    // host to go to, and the actor's loop drains the sends
+                    // the callback queued.
+                    None if has_loop && self.restored_in_idle_callback => {
+                        self.restored_in_idle_callback = false;
+                        self.stack.pop();
+                        self.actors[self.current].poked = true;
+                        if let Some(done) = self.next_turn(host)? {
+                            return Ok(done);
+                        }
+                        continue;
+                    }
                     None if has_loop => {
                         return Err(VmError::Malformed("a turn returned without finish:"));
                     }
@@ -1495,12 +1801,18 @@ impl Vm {
             }
             // A safepoint: every value the VM holds is in the roots, and no
             // host operation is under way.
-            if self.heap.allocation_counter() >= self.safepoint_at {
+            if self.heap.allocation_counter() >= self.safepoint_at || self.heap.pressure {
+                if self.heap.under_pressure() {
+                    self.relieve_pressure()?;
+                }
                 if self.gc_due() {
                     self.scheduled_collection(host);
                 }
                 if self.checkpoint_due() {
                     self.take_checkpoint(host);
+                }
+                if self.stop_due() {
+                    return Err(self.stop_now());
                 }
                 self.safepoint_at = self.next_safepoint();
             }
@@ -2365,6 +2677,9 @@ impl Vm {
                     activation: OptValue::NONE,
                     closure: OptValue::NONE,
                 });
+                if self.stop_rule.is_some() {
+                    self.stop_at_activation(method)?;
+                }
                 if self.jit_threshold > 0 {
                     self.tier_up(method, host);
                 }
@@ -2778,6 +3093,14 @@ impl Vm {
                     Space::Actor(self.current as u32),
                     Body::Array(found),
                 );
+                self.stack.push(answer);
+                Ok(None)
+            }
+            Outcome::ReleaseExpat(object) => {
+                let released = self.release_expat(object);
+                let answer = self
+                    .roles
+                    .get(if released { Role::True } else { Role::False });
                 self.stack.push(answer);
                 Ok(None)
             }
@@ -3891,6 +4214,7 @@ impl Vm {
             for e in &mut self.expats {
                 e.0 = forward(e.0);
             }
+            self.rebuild_expat_index();
             for v in self.symbols.values_mut() {
                 *v = forward(*v);
             }
@@ -3993,8 +4317,13 @@ impl Vm {
                 }
             }
             Some(Format::Closure) => {
+                let owner = self.current as u32;
+                if let Some(&id) = self.expat_index.get(&(v.to_bits(), owner)) {
+                    return Ok(HostValue::Expat(id));
+                }
                 let id = self.expats.len() as u32;
-                self.expats.push((v, self.current as u32));
+                self.expats.push((v, owner));
+                self.expat_index.insert((v.to_bits(), owner), id);
                 Ok(HostValue::Expat(id))
             }
             Some(Format::LargeInteger) => Err(Reason::OutOfRange(index)),
@@ -4030,7 +4359,13 @@ impl Vm {
                 self.heap
                     .allocate(class, space, Body::String(s.as_bytes().to_vec()))
             }
-            HostValue::Ref(r) | HostValue::Expat(r) => alien(self, r),
+            HostValue::Ref(r) => {
+                if r > crate::host::HOST_GLOBAL {
+                    self.host_references.insert(r);
+                }
+                alien(self, r)
+            }
+            HostValue::Expat(r) => alien(self, r),
         }
     }
 
@@ -4087,6 +4422,9 @@ impl Vm {
     ) -> Result<(), VmError> {
         while self.frames.len() > base {
             if !idle {
+                if self.heap.under_pressure() {
+                    self.relieve_pressure()?;
+                }
                 if self.gc_due() {
                     self.scheduled_collection(host);
                 }
@@ -4095,10 +4433,17 @@ impl Vm {
                 }
                 continue;
             }
-            // The event loop's checks (no checkpoint inside a callback).
-            if self.heap.allocation_counter() >= self.safepoint_at {
+            // The event loop's checks (no checkpoint inside a callback; a
+            // replay's stop may fall in an idle one).
+            if self.heap.allocation_counter() >= self.safepoint_at || self.heap.pressure {
+                if self.heap.under_pressure() {
+                    self.relieve_pressure()?;
+                }
                 if self.gc_due() {
                     self.scheduled_collection(host);
+                }
+                if self.stop_due() {
+                    return Err(self.stop_now());
                 }
                 self.safepoint_at = self.next_safepoint();
             }
@@ -5604,7 +5949,7 @@ impl Vm {
 
     /// For compiled code: whether the event loop has a safepoint due.
     pub fn safepoint_due(&self) -> bool {
-        self.heap.allocation_counter() >= self.safepoint_at
+        self.heap.allocation_counter() >= self.safepoint_at || self.heap.pressure
     }
 
     /// Runs instructions of the current frame, from its instruction, with
@@ -5977,6 +6322,7 @@ impl Vm {
             // count the instruction down here and go on.
             if self.frames.is_empty()
                 || self.heap.allocation_counter() >= self.safepoint_at
+                || self.heap.pressure
                 || self.interrupt_countdown == 1
                 || (self.may_enter_compiled() && self.compiled_entry().is_some())
             {
@@ -6352,6 +6698,10 @@ impl Vm {
     }
 }
 
+/// The owner of a released expat's tombstone (`vm releaseExpat:`): no
+/// actor, so a call through it answers [`HostError::Dead`].
+pub const RELEASED_EXPAT: u32 = u32::MAX;
+
 impl HostCallbacks for Vm {
     /// A callback (design doc section 4). With a turn on the stack it is a
     /// sub-step of that turn, which only the expat's owning actor may run:
@@ -6365,9 +6715,16 @@ impl HostCallbacks for Vm {
         expat: u32,
         args: &[HostValue],
     ) -> Result<HostValue, HostError> {
-        let Some(&(closure, owner)) = self.expats.get(expat as usize) else {
+        let Some(&(closure, owner)) = self
+            .expats
+            .get(expat as usize)
+            .filter(|&&(_, owner)| owner != RELEASED_EXPAT)
+        else {
             return Err(HostError::Dead);
         };
+        if let Some(e) = &self.exhausted {
+            return Err(HostError::Raised(alloc::format!("callback failed: {e}")));
+        }
         if self.callback_depth >= MAX_CALLBACK_NESTING {
             return Err(HostError::Raised(String::from(
                 "callbacks nested too deeply (exhausted: nesting)",

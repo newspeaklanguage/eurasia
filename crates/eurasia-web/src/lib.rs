@@ -56,8 +56,8 @@ use std::cell::RefCell;
 
 use eurasia_core::host::{Host, HostCallbacks, HostError, HostOp, HostValue};
 use eurasia_core::replay::{Log, record_callback, record_resume, record_run};
-use eurasia_core::{BYTECODE_VERSION, Completion, KERNEL_VERSION, Vm, VmError};
-use eurasia_snapshot::{FORMAT_VERSION, moment, read_checkpoint, write_image};
+use eurasia_core::{BYTECODE_VERSION, Completion, KERNEL_VERSION, StopRule, Vm, VmError};
+use eurasia_snapshot::{FORMAT_VERSION, moment, read_checkpoint, stop, write_image};
 
 /// `eurasia_start` and `eurasia_resume`: the run is over; the entry returned.
 pub const RETURNED: i32 = 0;
@@ -108,6 +108,12 @@ struct State {
     gc_stress: u32,
     /// The log a timeline was asked of ([`eurasia_timeline`]).
     timeline: Option<Log>,
+    /// The last stop's allocation count, log position, hits so far and the
+    /// hit stopped at ([`eurasia_stop`], [`eurasia_stop_info`]).
+    stop_info: [u64; 4],
+    /// Hand the thread of the moment `eurasia_start` restores to the
+    /// program's debugger ([`eurasia_stop_on_start`]).
+    stop_on_start: bool,
     /// The program's arguments, UTF-8, which the loader fills
     /// ([`eurasia_add_arg`]) before a fresh start.
     args: Vec<Vec<u8>>,
@@ -115,6 +121,11 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
+    /// Whether the VM panicked. A panic aborts in the middle of a call that
+    /// holds `STATE`, which stays borrowed, so every later entry would panic
+    /// again ("already borrowed") and bury the first panic's message under
+    /// copies of its own; after one, the entries answer failure instead.
+    static PANICKED: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
     /// The VM's callback interface for each host operation now running,
     /// innermost last: a callback during one re-enters the VM through it.
     static CALLBACKS: RefCell<Vec<*mut (dyn HostCallbacks + 'static)>> =
@@ -126,6 +137,12 @@ thread_local! {
 /// description) for the host and answers 0, or 1 when the callback failed.
 #[unsafe(no_mangle)]
 pub extern "C" fn eurasia_callback(expat: u32) -> i32 {
+    if PANICKED.get() {
+        imports::stage(&HostValue::String(String::from(
+            "the VM stopped after a panic",
+        )));
+        return 1;
+    }
     let args = imports::callback_arguments();
     let inner = CALLBACKS.with_borrow(|c| c.last().copied());
     let result = match inner {
@@ -484,6 +501,97 @@ pub extern "C" fn eurasia_moment(to: f64, from: f64) -> f64 {
     })
 }
 
+/// Time travel, tier 2: replays the kept log from its first checkpoint
+/// until a rule stops it. The selector is in the buffer (UTF-8; empty: none,
+/// then `at_allocation` is the rule); `hit` is the send stopped at (from 1),
+/// or with `last_before` not negative, the last send before that allocation
+/// count (a counting replay first: reverse-continue); `at_allocation` not
+/// negative stops at the first safepoint there. Answers the moment's length
+/// (now in the buffer), -2 when the log ended first, or -1 (the reason in
+/// the buffer). [`eurasia_stop_info`] then tells where.
+#[unsafe(no_mangle)]
+pub extern "C" fn eurasia_stop(hit: f64, last_before: f64, at_allocation: f64) -> f64 {
+    STATE.with_borrow_mut(|s| {
+        let selector = String::from_utf8_lossy(&s.buffer).into_owned();
+        let selector = (!selector.is_empty()).then_some(selector);
+        let Some(log) = s.timeline.as_ref() else {
+            fail(s, "no log: call eurasia_timeline first");
+            return -1.0;
+        };
+        let stress = (s.gc_stress > 0).then_some(u64::from(s.gc_stress));
+        let mut hit = hit as u64;
+        if let (Some(sel), true) = (&selector, last_before >= 0.0) {
+            let before = last_before as u64;
+            let counting = StopRule {
+                selector: Some(sel.clone()),
+                hit: 0,
+                at_allocation: Some(before),
+            };
+            match stop(log, counting, stress, None) {
+                Ok(c) => hit = c.hits.iter().filter(|&&a| a < before).count() as u64,
+                Err(e) => {
+                    fail(s, &format!("{e}"));
+                    return -1.0;
+                }
+            }
+            if hit == 0 {
+                s.stop_info = [0, 0, 0, 0];
+                fail(s, &format!("no send of {sel} before allocation {before}"));
+                return -2.0;
+            }
+        }
+        let rule = StopRule {
+            hit: if selector.is_some() { hit.max(1) } else { 0 },
+            selector,
+            at_allocation: (at_allocation >= 0.0).then_some(at_allocation as u64),
+        };
+        match stop(log, rule, stress, None) {
+            Ok(found) => {
+                s.stop_info = [
+                    found.allocation,
+                    found.position,
+                    found.hits.len() as u64,
+                    found.hits.len() as u64,
+                ];
+                match found.image {
+                    Some(image) => {
+                        s.buffer = image;
+                        s.buffer.len() as f64
+                    }
+                    None => {
+                        fail(
+                            s,
+                            &format!(
+                                "the log ended before the stop ({} sends seen)",
+                                found.hits.len()
+                            ),
+                        );
+                        -2.0
+                    }
+                }
+            }
+            Err(e) => {
+                fail(s, &format!("{e}"));
+                -1.0
+            }
+        }
+    })
+}
+
+/// After [`eurasia_stop`]: 0 the allocation count, 1 the log position, 2
+/// the sends seen, 3 the send stopped at.
+#[unsafe(no_mangle)]
+pub extern "C" fn eurasia_stop_info(which: u32) -> f64 {
+    STATE.with_borrow(|s| s.stop_info.get(which as usize).copied().unwrap_or(0) as f64)
+}
+
+/// Before [`eurasia_start`] on a moment a replay stopped at: the thread
+/// there goes to the program's debugger (`Vm::stop_for_debugger`).
+#[unsafe(no_mangle)]
+pub extern "C" fn eurasia_stop_on_start() {
+    STATE.with_borrow_mut(|s| s.stop_on_start = true);
+}
+
 /// The buffer's address.
 #[unsafe(no_mangle)]
 pub extern "C" fn eurasia_buffer_address() -> *const u8 {
@@ -501,6 +609,7 @@ pub extern "C" fn eurasia_start() -> i32 {
     // cause, not just the trap.
     std::panic::set_hook(Box::new(|info| {
         imports::print(format!("eurasia: VM panic: {info}").as_bytes());
+        PANICKED.set(true);
     }));
     STATE.with_borrow_mut(|s| {
         let (heap, roles, machine) = match read_checkpoint(&s.buffer) {
@@ -518,6 +627,13 @@ pub extern "C" fn eurasia_start() -> i32 {
                 vm.set_jit_names(s.jit_names);
                 vm.set_gc_stress((s.gc_stress > 0).then_some(u64::from(s.gc_stress)));
                 vm.restored_into_new_host();
+                // A stopped thread that cannot go to a debugger must not run
+                // on in a host whose objects it no longer has.
+                if s.stop_on_start
+                    && let Err(why) = vm.stop_for_debugger()
+                {
+                    return fail(s, &format!("the stopped thread cannot be debugged: {why}"));
+                }
                 let outcome = vm.continue_run(&mut WebHost);
                 let outcome = trampoline(&mut vm, outcome);
                 s.vm = Some(vm);
@@ -565,6 +681,9 @@ pub extern "C" fn eurasia_start() -> i32 {
 /// Continues a run that answered [`WAITING`].
 #[unsafe(no_mangle)]
 pub extern "C" fn eurasia_resume() -> i32 {
+    if PANICKED.get() {
+        return FAILED;
+    }
     STATE.with_borrow_mut(|s| {
         let State { vm, log, .. } = s;
         let Some(vm) = vm.as_mut() else {
@@ -640,6 +759,10 @@ impl Host for WebHost {
 
     fn blocks(&self) -> bool {
         false
+    }
+
+    fn released(&mut self, references: &[u32]) {
+        imports::release(references);
     }
 
     fn host_operation(
@@ -755,6 +878,7 @@ mod imports {
         fn cb_arg_count() -> u32;
         fn cb_arg(i: u32) -> i32;
         fn ffi_perform(op: i32, receiver: u32) -> i32;
+        fn ffi_release(ptr: *const u32, len: usize);
         fn ffi_result_number() -> f64;
         fn ffi_result_string_length() -> usize;
         fn ffi_result_string_copy(ptr: *mut u8);
@@ -794,6 +918,12 @@ mod imports {
                 })
                 .collect()
         }
+    }
+
+    /// Lets the host go of the objects `references` name ([`Host::released`]).
+    pub fn release(references: &[u32]) {
+        // SAFETY: the host reads `len` numbers at `ptr` during the call.
+        unsafe { ffi_release(references.as_ptr(), references.len()) }
     }
 
     /// Performs operation `op` on the object `receiver` refers to, with the
@@ -934,6 +1064,11 @@ mod imports {
 
     pub fn callback_arguments() -> Vec<eurasia_core::host::HostValue> {
         Vec::new()
+    }
+
+    /// Without a JavaScript host there is nothing to let go of.
+    pub fn release(references: &[u32]) {
+        let _ = references;
     }
 
     /// Without a JavaScript host every operation raises.

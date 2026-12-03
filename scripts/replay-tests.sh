@@ -36,6 +36,18 @@
 #    timeline does): the same index, a byte-identical moment, which run on
 #    its own under Node prints the rest of the recording; the altered log
 #    and a bad position are refused there too.
+# 7. Stops inside a turn (tier 2, section 7), on EurasiaStopProbe recorded:
+#    stopped at the third send of visit: and gone live, its handler of last
+#    resort (standing in for the IDE's debugger) gets the stopped thread,
+#    visit: with 3, and done is never printed; reverse-continue from the
+#    fourth send stops at the third; a stop at an allocation count stops
+#    there; a hit beyond the log and a send before none are refused, and so
+#    is a log altered before the stop (the negative control). Inside an
+#    idle callback (EurasiaCallbackSafepointProbe recorded on wasm): the
+#    moment, continued on its own, finishes the callback with the probe's
+#    result; going live stopped there is refused, the program having no
+#    restore handler. On wasm (as the browser's timeline stops): the same
+#    moment at hit 3, byte for byte, and a hit beyond the log refused.
 # Needs the images of scripts/kernel-tests.sh, scripts/reflection-tests.sh and
 # scripts/web-tests.sh. Outputs go to target/replay/.
 set -eu
@@ -46,7 +58,7 @@ PRIMORDIALSOUP=${PRIMORDIALSOUP:-$EURASIA/../primordialsoup}
 P=$PRIMORDIALSOUP/newspeak
 OUT=$EURASIA/target/replay
 mkdir -p "$OUT"
-for image in target/kerneltests/base.eus target/reflection/debugger/base.eus target/web/js/base.eus; do
+for image in target/kerneltests/base.eus target/reflection/debugger/base.eus target/web/js/base.eus target/web/cbprobe/base.eus; do
   [ -f "$image" ] || { echo "$image is missing: run kernel-tests.sh, reflection-tests.sh and web-tests.sh first"; exit 1; }
 done
 cargo build -q --release -p eurasia-native
@@ -208,5 +220,49 @@ grep -q 'recorded: Print("TimerTests>>testCoTimers sUccess")' "$OUT/tampered-was
   || { cat "$OUT/tampered-wasm.err"; echo "the altered log did not diverge at the altered line on wasm"; exit 1; }
 if node web/moment-node.mjs "$WASM" "$L" $((to + 1)) "$OUT/bad.eus" 2> /dev/null; then echo "a bad position gave a moment on wasm"; exit 1; fi
 echo "on wasm: the same index and moment, which runs on to the recording's end; an altered log is refused"
+
+echo "== stops inside a turn"
+rm -rf "$OUT/stop"
+mkdir -p "$OUT/stop"
+"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+  "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaStopProbe.ns" \
+  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$OUT/stop/genesis.eus" > "$OUT/stop/package.log"
+S=$OUT/stop
+(cd "$S" && "$E" genesis.eus base.eus && "$E" --record stop.log base.eus > recorded.txt) || { echo "the stop probe did not record"; exit 1; }
+[ "$(cat "$S/recorded.txt")" = "$(printf 'visited %s\n' 1 2 3 4 5; echo done)" ] || { cat "$S/recorded.txt"; echo "unexpected output from the stop probe"; exit 1; }
+stopped=$(printf '%s\n' 'visited 1' 'visited 2' 'restored' 'debugger: Stopped at a moment of a recorded session, in visit: with 3')
+"$E" --stop "$S/stop.log" --at-send visit: --hit 3 --live > "$S/hit3.txt" 2> "$S/hit3.err" || { cat "$S/hit3.err"; echo "the stop at hit 3 failed"; exit 1; }
+[ "$(cat "$S/hit3.txt")" = "$stopped" ] || { cat "$S/hit3.txt"; echo "the stop at hit 3 did not hand visit: 3 to the debugger"; exit 1; }
+a4=$("$E" --stop "$S/stop.log" --at-send visit: --hit 4 2>&1 > /dev/null | sed -n 's/.*hit 4 of visit:, allocation \([0-9]*\),.*/\1/p')
+[ -n "$a4" ] || { echo "no allocation for hit 4"; exit 1; }
+"$E" --stop "$S/stop.log" --at-send visit: --last-before "$a4" --live > "$S/back.txt" 2> "$S/back.err" || { cat "$S/back.err"; exit 1; }
+[ "$(cat "$S/back.txt")" = "$stopped" ] && grep -q 'is hit 3' "$S/back.err" \
+  || { cat "$S/back.txt" "$S/back.err"; echo "reverse-continue from hit 4 did not stop at hit 3"; exit 1; }
+"$E" --stop "$S/stop.log" --at-allocation $((a4 - 1)) --live > "$S/alloc.txt" 2> "$S/alloc.err" || { cat "$S/alloc.err"; exit 1; }
+grep -q "stopped at allocation $((a4 - 1))" "$S/alloc.err" && grep -q '^debugger: Stopped' "$S/alloc.txt" && ! grep -q 'visited 3' "$S/alloc.txt" \
+  || { cat "$S/alloc.txt" "$S/alloc.err"; echo "the stop at an allocation count did not stop there"; exit 1; }
+set +e
+"$E" --stop "$S/stop.log" --at-send visit: --hit 9 > /dev/null 2>&1; [ $? = 3 ] || { echo "a hit beyond the log was not refused"; exit 1; }
+"$E" --stop "$S/stop.log" --at-send visit: --last-before 1 > /dev/null 2>&1; [ $? = 3 ] || { echo "a send before none was not refused"; exit 1; }
+perl -0pe 's/visited 2/visited Z/' "$S/stop.log" > "$S/tampered.log"
+"$E" --stop "$S/tampered.log" --at-send visit: --hit 3 --live > "$S/tampered.txt" 2> "$S/tampered.err"; status=$?
+set -e
+[ $status = 1 ] && grep -q 'recorded: Print("visited Z")' "$S/tampered.err" && ! grep -q 'debugger' "$S/tampered.txt" \
+  || { cat "$S/tampered.err"; echo "a log altered before the stop did not diverge there, or went live"; exit 1; }
+EURASIA_RECORD="$S/cb.log" node web/run-node.mjs "$WASM" target/web/cbprobe/base.eus > "$S/cb.txt" 2>&1
+"$E" --stop "$S/cb.log" --at-send step: --hit 1000 --save "$S/cb-moment.eus" 2> "$S/cb.err" > /dev/null || { cat "$S/cb.err"; exit 1; }
+"$E" "$S/cb-moment.eus" > "$S/cb-moment.txt" 2>&1 || { cat "$S/cb-moment.txt"; echo "the moment in an idle callback did not continue"; exit 1; }
+cmp "$S/cb.txt" "$S/cb-moment.txt" || { echo "the moment in an idle callback finished differently"; exit 1; }
+if "$E" --stop "$S/cb.log" --at-send step: --hit 1000 --live > /dev/null 2> "$S/cb-live.err"; then
+  echo "going live stopped without a restore handler was not refused"; exit 1
+fi
+grep -q 'no restore handler' "$S/cb-live.err" || { cat "$S/cb-live.err"; exit 1; }
+"$E" --stop "$S/stop.log" --at-send visit: --hit 3 --save "$S/hit3.eus" 2> /dev/null > /dev/null
+node web/moment-node.mjs "$WASM" "$S/stop.log" --stop visit: 3 "$S/hit3-wasm.eus" 2> "$S/hit3-wasm.err" || { cat "$S/hit3-wasm.err"; exit 1; }
+cmp "$S/hit3.eus" "$S/hit3-wasm.eus" || { echo "the wasm stop differs from the native one"; exit 1; }
+set +e; node web/moment-node.mjs "$WASM" "$S/stop.log" --stop visit: 9 "$S/hit9-wasm.eus" 2> /dev/null; status=$?; set -e
+[ $status = 3 ] || { echo "a hit beyond the log was not refused on wasm"; exit 1; }
+echo "stops: hit 3 goes to the debugger, reverse-continue from hit 4 stops there too, allocation stops; inside an idle callback the moment continues"
 
 echo "Replay: logs replay to the same outputs, from the start and from checkpoints, across wasm and native; checkpoints restore into a new host; a saved image continues from its save; a replay stops at a moment and goes live."

@@ -5,7 +5,7 @@
 // loader the browser uses (eurasia.mjs). Lines the program prints go to
 // stdout; the exit status is the program's (0 when the entry returns, 70 when
 // the VM fails). With EURASIA_WEB_STATS set, it reports on stderr how many
-// times the run waited for a timer. With EURASIA_RECORD set to a path, it
+// times the run waited for a timer, and how many host references were live. With EURASIA_RECORD set to a path, it
 // records the session (with a checkpoint after every EURASIA_RECORD_EVERY
 // allocations, default none; keeping the last EURASIA_RECORD_KEEP of them,
 // default all) and writes the log there when Node exits.
@@ -41,7 +41,7 @@ try {
     onStart: (c) => { controls = c; },
   });
 
-  if (process.env.EURASIA_WEB_STATS) console.error(`eurasia: ${result.resumes} timer waits, ${result.compiled} methods compiled`);
+  if (process.env.EURASIA_WEB_STATS) console.error(`eurasia: ${result.resumes} timer waits, ${result.compiled} methods compiled, ${result.references} host references live`);
   process.exitCode = result.status === 'exited' ? result.code : 0;
 } catch (e) {
   console.error(`eurasia: ${e.message}`);

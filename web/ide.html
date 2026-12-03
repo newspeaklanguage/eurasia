@@ -45,7 +45,9 @@ body { margin: 0; background: #fff; }
      Time travel (timeline.mjs): while recording, Ctrl-Shift-T or
      eurasiaTimeline() shows the session's timeline, and opening a moment
      opens this page on it in a new tab (moment=name, from the directory
-     eurasia-moments), where it goes on live. timeline.html does the same for
+     eurasia-moments), where it goes on live. The timeline also stops inside
+     turns, at the nth send of a selector; that moment opens with stopped,
+     and the thread there goes to the IDE's debugger. timeline.html does the same for
      a saved log. -->
 <script type="module">
   import { run, genesis } from './eurasia.mjs';
@@ -126,13 +128,14 @@ body { margin: 0; background: #fff; }
       // The session's timeline: the log so far, replayed in a Worker to
       // the moment opened, which opens in a new tab of this page.
       window.eurasiaTimeline = async () => {
-        const [{ replayWorker }, { showTimeline, openMoment }] = await Promise.all([
+        const [{ replayWorker }, { showTimeline, openMoment, openStop }] = await Promise.all([
           import('./replay.mjs'), import('./timeline.mjs'),
         ]);
         const replay = await replayWorker(wasm, controls.log());
         showTimeline(replay.index, {
           title: 'This session',
           open: (position) => openMoment(replay, position, location.pathname),
+          stop: (rule) => openStop(replay, rule, location.pathname),
           onClose: () => replay.close(),
         });
         return `${replay.index.length} moments`;
@@ -154,6 +157,9 @@ body { margin: 0; background: #fff; }
       keep,
       jit,
       names: params.has('names'),
+      // A moment a replay stopped at (time travel, tier 2): the thread
+      // there goes to the IDE's debugger.
+      stopped: params.has('moment') && params.has('stopped'),
       onStart: (c) => { controls = c; },
       // The IDE hands over a genesis image (Mirrors>>deliverImage:named:)
       // with a JSON request ({kind: 'bundle', name, hopscotch, images}): a

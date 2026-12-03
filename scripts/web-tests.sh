@@ -99,6 +99,61 @@ cat "$OUT/cbprobe/output.txt"
 grep -qx "sends in a callback with a checkpoint pending: 3000000 sends, sum 9000003" "$OUT/cbprobe/output.txt" \
   || { echo "compiled code in a callback with a checkpoint pending did not run to its end"; exit 1; }
 
+echo "== memory exhausted, cleanly (EurasiaExpatRetentionProbe)"
+# Expats the VM never releases keep 300 Arrays of a million elements, more
+# than wasm32's arena may hold: the VM must stop with its memory exhausted
+# (VmError::OutOfMemory), not panic with a capacity overflow, as it did
+# while an IDE re-rendered a document (2026-12-02).
+mkdir -p "$OUT/oomprobe"
+"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+  "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaExpatRetentionProbe.ns" \
+  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$OUT/oomprobe/genesis.eus" > "$OUT/oomprobe/package.log"
+(cd "$OUT/oomprobe" && "$EURASIA/target/release/eurasia" genesis.eus base.eus > /dev/null)
+EURASIA_JIT=1 node web/run-node.mjs "$WASM" "$OUT/oomprobe/base.eus" > "$OUT/oomprobe/output.txt" 2>&1 || true
+tail -2 "$OUT/oomprobe/output.txt"
+grep -q "^eurasia: out of memory: [0-9]* words live after a full collection, of a limit of 134217728$" "$OUT/oomprobe/output.txt" \
+  || { echo "the VM did not stop cleanly with its memory exhausted"; exit 1; }
+if grep -q "panic" "$OUT/oomprobe/output.txt"; then echo "the VM panicked"; exit 1; fi
+
+echo "== host objects released (EurasiaHostReleaseProbe)"
+# At a clearing point after a full collection the VM tells the host which
+# references no Alien holds (Host::released), and the loader lets go of their
+# objects and reuses their slots: of 101010 host objects made, the 10 kept
+# (and a few of the platform's) stay live, and the kept and the new ones,
+# in freed slots, answer as they should. Without releases, all stay live.
+mkdir -p "$OUT/releaseprobe"
+"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+  "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaHostReleaseProbe.ns" \
+  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$OUT/releaseprobe/genesis.eus" > "$OUT/releaseprobe/package.log"
+(cd "$OUT/releaseprobe" && "$EURASIA/target/release/eurasia" genesis.eus base.eus > /dev/null)
+EURASIA_WEB_STATS=1 node web/run-node.mjs "$WASM" "$OUT/releaseprobe/base.eus" > "$OUT/releaseprobe/output.txt" 2>&1 || true
+cat "$OUT/releaseprobe/output.txt"
+printf 'kept objects answer 55\nnew objects answer 1500500\nkept objects answer 55\nkept objects answer 55\n' > "$OUT/releaseprobe/expected.txt"
+grep -v '^eurasia:' "$OUT/releaseprobe/output.txt" | cmp - "$OUT/releaseprobe/expected.txt" \
+  || { echo "host objects answered wrongly around releases"; exit 1; }
+LIVE=$(sed -n 's/^eurasia: .*, \([0-9]*\) host references live$/\1/p' "$OUT/releaseprobe/output.txt")
+[ -n "$LIVE" ] && [ "$LIVE" -lt 100 ] \
+  || { echo "host references were not released (${LIVE:-?} live)"; exit 1; }
+
+echo "== released expats let go (EurasiaExpatReleaseProbe)"
+# vm releaseExpat: makes an expat a tombstone, so it no longer keeps its
+# object alive (EURASIA_EXPAT_LIFETIME_DESIGN_2026-12-02.md, section 3): of
+# two objects held weakly and by closures the host keeps, the one whose
+# closure was released is collected, and the other stays, its closure still
+# callable. Without the release, both stay.
+mkdir -p "$OUT/expatprobe"
+"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+  "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaExpatReleaseProbe.ns" \
+  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$OUT/expatprobe/genesis.eus" > "$OUT/expatprobe/package.log"
+(cd "$OUT/expatprobe" && "$EURASIA/target/release/eurasia" genesis.eus base.eus > /dev/null)
+node web/run-node.mjs "$WASM" "$OUT/expatprobe/base.eus" > "$OUT/expatprobe/output.txt" 2>&1 || true
+cat "$OUT/expatprobe/output.txt"
+printf 'kept by the host: true\nkept after release: false\nthe host calls the kept one: 3\n' \
+  | cmp - "$OUT/expatprobe/output.txt" || { echo "a released expat did not let go"; exit 1; }
+
 echo "== the JS FFI and callbacks: JSTesting and EurasiaHostTesting on wasm"
 # psoup's native VM cannot run these (a failing JS primitive halts it), so
 # they are not in the differential kernel tests: the kernel test runner is

@@ -17,4 +17,4 @@ pub mod moment;
 pub use encoding::{DecodeError, Reader, Writer};
 pub use header::{FORMAT_VERSION, Header, HeaderError, MAGIC, OLDEST_FORMAT_VERSION, WORD_SIZE};
 pub use image::{LoadError, read_checkpoint, read_image, write_image, write_image_with};
-pub use moment::{Moment, MomentError, moment};
+pub use moment::{Moment, MomentError, Stop, moment, stop};

@@ -246,6 +246,16 @@ pub trait Host {
         let _ = clearing;
     }
 
+    /// Output-only (FFI design, section 6): at a clearing point, the
+    /// references this host handed the VM (as [`HostValue::Ref`]) that no
+    /// Alien holds any more. The host may let go of their objects and reuse
+    /// their numbers: the program can never name them again. The program
+    /// does not observe it, so a recording does not log it, and a replay
+    /// ignores it. The default (a host with no objects) ignores it.
+    fn released(&mut self, references: &[u32]) {
+        let _ = references;
+    }
+
     /// Whether this host keeps checkpoints (a recording or replaying host).
     fn wants_checkpoints(&self) -> bool {
         false

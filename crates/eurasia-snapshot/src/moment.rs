@@ -15,8 +15,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use eurasia_core::Vm;
 use eurasia_core::replay::{Divergence, Log, ReplayReport, replay_to};
+use eurasia_core::{StopRule, Vm};
 
 use crate::{read_checkpoint, write_image};
 
@@ -95,5 +95,61 @@ pub fn moment(
         image: write_image(&heap, &roles, Some(&state)),
         from: k,
         report,
+    })
+}
+
+/// Where a replay stopped (time travel, tier 2;
+/// `newspeak/EURASIA_TIME_TRAVEL_DESIGN_2026-11-30.md`, section 7).
+pub struct Stop {
+    /// The moment, a checkpoint with the stopped thread's frames; `None`
+    /// when the log ended before the stop.
+    pub image: Option<Vec<u8>>,
+    /// The allocation counter there: with the log position, the moment's
+    /// time.
+    pub allocation: u64,
+    /// The log position there.
+    pub position: u64,
+    /// The allocation count at each hit of the rule's selector, up to the
+    /// stop.
+    pub hits: Vec<u64>,
+    /// The checkpoint the replay started from: the log's first, so that
+    /// hits are numbered from the same place every time.
+    pub from: u32,
+}
+
+/// Replays `log` from its first checkpoint until `rule` stops it, or to the
+/// log's end. A host restoring the moment, then
+/// [`eurasia_core::Vm::stop_for_debugger`], has the stopped thread for its
+/// debugger.
+pub fn stop(
+    log: &Log,
+    rule: StopRule,
+    gc_stress: Option<u64>,
+    echo: Option<fn(&str)>,
+) -> Result<Stop, MomentError> {
+    let k = log.first_checkpoint;
+    let (bytes, position) = log
+        .checkpoint(k)
+        .ok_or_else(|| MomentError::Position(String::from("the log has no checkpoint")))?;
+    let (heap, roles, machine) =
+        read_checkpoint(bytes).map_err(|e| MomentError::Load(format!("checkpoint {k}: {e}")))?;
+    let restored = machine.is_some();
+    let mut vm = match machine {
+        Some(state) => Vm::restore(heap, roles, state),
+        None => Vm::new(heap, roles),
+    };
+    vm.set_snapshot_writer(write_image);
+    vm.set_gc_stress(gc_stress);
+    vm.set_stop_rule(Some(rule));
+    let report = replay_to(&mut vm, log, position, restored, None, echo);
+    if let Some(d) = report.divergence {
+        return Err(MomentError::Diverged(Box::new(d)));
+    }
+    Ok(Stop {
+        image: vm.take_stopped(),
+        allocation: vm.allocations(),
+        position: report.position,
+        hits: vm.stop_hits().to_vec(),
+        from: k,
     })
 }
