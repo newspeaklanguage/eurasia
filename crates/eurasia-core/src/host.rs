@@ -29,6 +29,11 @@ pub enum HostValue {
     String(alloc::string::String),
     /// Any other host object: an index into the host's table.
     Ref(u32),
+    /// An integer beyond 2^53 in magnitude, exactly (Eastasia's FFI design,
+    /// section 4): native hosts have 64-bit integers that a Number would
+    /// round. Within 2^53 an integer crosses as a [`HostValue::Number`]
+    /// still. The web host takes none and makes none.
+    Integer(i64),
     /// To the host only: a Newspeak closure as a host-callable function, by
     /// its index in the VM's expat table. Calling it calls
     /// [`HostCallbacks::callback`].
@@ -202,6 +207,17 @@ pub trait Host {
     /// what it cleared. A recording host logs it; the default ignores it.
     fn weak_cleared(&mut self, clearing: &Clearing) {
         let _ = clearing;
+    }
+
+    /// Output, not logged (Eastasia's FFI design, section 6): at a clearing
+    /// point, the host references that no Alien holds any more, among those
+    /// the VM was given since the last such report. The host may free them
+    /// and give their numbers out again. Reference numbers are opaque to the
+    /// program, which never observes this, so a recording does not log it
+    /// and a replay does not make it. A VM need not report at all (Eurasia
+    /// does not); the default ignores it.
+    fn released(&mut self, references: &[u32]) {
+        let _ = references;
     }
 
     /// Whether this host keeps checkpoints (a recording or replaying host).
