@@ -185,6 +185,7 @@ Mirrors	instance	slotOf:at:put:	VmSlotOfAtPut	112
 ClassMirror	class	allInstancesOf:	VmAllInstancesOf	153
 # Program change (M6 step 3).
 VMMirror	instance	commit:	VmCommit	158
+VMMirror	instance	reclassify:as:	VmReclassify	183
 VMMirror	instance	mixinApplicationsOf:	VmMixinApplicationsOf	159
 VMMirror	instance	subclassesOf:	VmSubclassesOf	160
 VMMirror	instance	programVersion	VmProgramVersion	161
@@ -195,6 +196,7 @@ VMMirror	instance	incarnation	VmIncarnation	177
 VMMirror	instance	lineage	VmLineage	178
 Mirrors	instance	subclassesOf:	VmSubclassesOf	160
 Mirrors	instance	commit:	VmCommit	158
+Mirrors	instance	reclassify:as:	VmReclassify	183
 # Activations and the Simulator (M6 step 4).
 Activation	instance	method:	ActivationMethodPut	163
 Activation	instance	closure:	ActivationClosurePut	164

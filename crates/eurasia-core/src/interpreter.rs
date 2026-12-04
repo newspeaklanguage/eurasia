@@ -3201,6 +3201,11 @@ impl Vm {
                 self.stack.push(answer);
                 Ok(None)
             }
+            // Not yet implemented in this VM (the formal semantics'
+            // changeObjectClass).
+            Outcome::Reclassify(..) => {
+                self.native_failure(native, receiver, args, Reason::Unsupported, host)
+            }
             Outcome::ReleaseExpat(object) => {
                 let released = self.release_expat(object);
                 let answer = self
