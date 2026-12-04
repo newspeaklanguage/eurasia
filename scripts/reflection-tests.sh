@@ -57,6 +57,26 @@ expected=$(printf '%s\n' \
 [ "$(cat "$OUT/debugger/output.txt")" = "$expected" ] || { echo "Unexpected output from the debugger probe."; exit 1; }
 EURASIA_GC_STRESS=200 "$EURASIA_BIN" "$OUT/debugger/base.eus" > "$OUT/debugger/output-stress.txt"
 cmp "$OUT/debugger/output.txt" "$OUT/debugger/output-stress.txt" || { echo "GC stress changed the debugger probe's output"; exit 1; }
+echo "== reclassifying an object (vm reclassify:as:, changeObjectClass)"
+mkdir -p "$OUT/reclassify"
+# shellcheck disable=SC2086
+"$PSOUP" "$OUT/EurasiaPackager.vfuel" --entry-in-kernel "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv \
+  "$NEWSPEAK/EurasiaReclassifyProbe.ns" $REFLECTIVE "$OUT/reclassify/genesis.eus" > "$OUT/reclassify/package.log"
+(cd "$OUT/reclassify" && "$EURASIA_BIN" genesis.eus base.eus)
+"$EURASIA_BIN" "$OUT/reclassify/base.eus" | tee "$OUT/reclassify/output.txt"
+expected=$(printf '%s\n' \
+  'up: Point3 112 z nil same true' \
+  'down: Point2 12 same true' \
+  'across: Other a nil' \
+  "nested kept: true 'holder'" \
+  'nested dropped: false nil' \
+  'not ordinary: wrongKind 1' \
+  'not an ordinary class: wrongKind 2' \
+  'running activation: wrongKind 2' \
+  done)
+[ "$(cat "$OUT/reclassify/output.txt")" = "$expected" ] || { echo "Unexpected output from the reclassify probe."; exit 1; }
+EURASIA_GC_STRESS=200 "$EURASIA_BIN" "$OUT/reclassify/base.eus" > "$OUT/reclassify/output-stress.txt"
+cmp "$OUT/reclassify/output.txt" "$OUT/reclassify/output-stress.txt" || { echo "GC stress changed the reclassify probe's output"; exit 1; }
 echo "== deploying from what is running: an application writes a genesis image of itself"
 # The build and deploy design, section 4.2: platform mirrors
 # genesisImageOfApplicationKeepingSources: (the native VmGenesisImage). The
@@ -74,4 +94,4 @@ cmp "$DEPLOY/packaged-methods.txt" "$DEPLOY/deployed-methods.txt" \
 [ "$("$EURASIA_BIN" "$DEPLOY/self.base.eus")" = "running, run 1" ] \
   || { echo "the deployed image does not run afresh"; exit 1; }
 echo "deployed: $(wc -l < "$DEPLOY/deployed-methods.txt") methods, as packaged; the image runs afresh"
-echo "Reflection: the compiler runs on Eurasia and its classes run; a broken thread outlives its turn; an application deploys itself."
+echo "Reflection: the compiler runs on Eurasia and its classes run; a broken thread outlives its turn; an object is reclassified; an application deploys itself."

@@ -35,7 +35,8 @@ use crate::host::{HostCallbacks, HostError, HostValue};
 use crate::machine::{ActorState, FrameState, MachineState};
 use crate::natives::{self, Native, NativeContext, Outcome, Reason};
 use crate::object::{
-    Access, Body, FROZEN, Format, Heap, MethodHeader, MethodKind, PromiseRecord, Space, VALUE,
+    Access, Body, FROZEN, Format, Heap, MethodHeader, MethodKind, PromiseRecord, SHARED, Space,
+    VALUE, VALUE_CLASS,
 };
 use crate::roles::{Role, Roles};
 use crate::value::Value;
@@ -3201,11 +3202,15 @@ impl Vm {
                 self.stack.push(answer);
                 Ok(None)
             }
-            // Not yet implemented in this VM (the formal semantics'
-            // changeObjectClass).
-            Outcome::Reclassify(..) => {
-                self.native_failure(native, receiver, args, Reason::Unsupported, host)
-            }
+            Outcome::Reclassify(object, class) => match self.reclassify(object, class) {
+                Ok(now) => {
+                    self.stack.push(now);
+                    Ok(None)
+                }
+                Err(index) => {
+                    self.native_failure(native, receiver, args, Reason::WrongKind(index), host)
+                }
+            },
             Outcome::ReleaseExpat(object) => {
                 let released = self.release_expat(object);
                 let answer = self
@@ -4202,6 +4207,46 @@ impl Vm {
         self.actors[to as usize].mailbox.push_back(copy);
     }
 
+    /// Forwards each object `map` names (by reference) to its value, in the
+    /// heap and in every root the VM holds (`commit:`'s forwarding pass;
+    /// also `reclassify:as:` when the object moved).
+    fn forward_everywhere(&mut self, map: &BTreeMap<u64, Value>) {
+        let forward = |v: Value| match v.as_reference() {
+            Some(i) => map.get(&i).copied().unwrap_or(v),
+            None => v,
+        };
+        self.heap.forward_identities(&forward);
+        // References were rewritten across the heap, old objects
+        // included, without the barrier.
+        self.heap.require_full_collection();
+        for v in &mut self.stack {
+            *v = forward(*v);
+        }
+        for f in &mut self.frames {
+            f.receiver = forward(f.receiver);
+            f.closure = f.closure.map(forward);
+            f.literals = forward(f.literals);
+            f.mixin = forward(f.mixin);
+        }
+        let pairs: Vec<(Role, Value)> = self.roles.pairs().collect();
+        for (role, v) in pairs {
+            self.roles.set(role, forward(v));
+        }
+        for a in &mut self.actors {
+            a.message_loop = forward(a.message_loop);
+            for p in a.mailbox.iter_mut() {
+                *p = forward(*p);
+            }
+        }
+        for e in &mut self.expats {
+            e.0 = forward(e.0);
+        }
+        self.rebuild_expat_index();
+        for v in self.symbols.values_mut() {
+            *v = forward(*v);
+        }
+    }
+
     /// `vm commit:` (operation list, section 6; M6 design 4.3): validates
     /// the change set, then, all or nothing, reshapes the instances its
     /// layout maps name, forwards each old object's identity to its new one,
@@ -4294,40 +4339,7 @@ impl Vm {
             .collect();
         map.extend(moved);
         if !map.is_empty() {
-            let forward = |v: Value| match v.as_reference() {
-                Some(i) => map.get(&i).copied().unwrap_or(v),
-                None => v,
-            };
-            self.heap.forward_identities(&forward);
-            // References were rewritten across the heap, old objects
-            // included, without the barrier.
-            self.heap.require_full_collection();
-            for v in &mut self.stack {
-                *v = forward(*v);
-            }
-            for f in &mut self.frames {
-                f.receiver = forward(f.receiver);
-                f.closure = f.closure.map(forward);
-                f.literals = forward(f.literals);
-                f.mixin = forward(f.mixin);
-            }
-            let pairs: Vec<(Role, Value)> = self.roles.pairs().collect();
-            for (role, v) in pairs {
-                self.roles.set(role, forward(v));
-            }
-            for a in &mut self.actors {
-                a.message_loop = forward(a.message_loop);
-                for p in a.mailbox.iter_mut() {
-                    *p = forward(*p);
-                }
-            }
-            for e in &mut self.expats {
-                e.0 = forward(e.0);
-            }
-            self.rebuild_expat_index();
-            for v in self.symbols.values_mut() {
-                *v = forward(*v);
-            }
+            self.forward_everywhere(&map);
         }
         // Freeze the new program: each new method, mixin and class, and the
         // methods and method arrays its mixins hold.
@@ -4373,6 +4385,114 @@ impl Vm {
         self.program_version += 1;
         self.flush_lookup_cache();
         Ok(())
+    }
+
+    /// `vm reclassify: object as: class`, a one-command commit of the
+    /// formal semantics' `changeObjectClass` (`reflection-semantics.tex`,
+    /// eq. `class-object-heap-effects`; operation list, sections 4 and 6):
+    /// sets `object`'s class to `class`, then reconciles its layout
+    /// (eq. `reconcile-object-layout`): a slot is identified by its mixin
+    /// application and its index there, so the slots of every application
+    /// both chains share keep their values, and the new class's other slots
+    /// start as nil. The nested-class caches are slots of their application,
+    /// so they are kept or dropped with it (`reconcileNestedCaches`). Answers
+    /// where `object` is now: a reshape that changes its size moves it, and
+    /// every reference to it is forwarded. Fails, before changing anything,
+    /// with 1 if `object` is not an ordinary object (a Regular one that is
+    /// not frozen, a value or shared, nor of a class the VM gives a meaning
+    /// to), or 2 if `class` is not a class whose instances are ordinary
+    /// objects, or if a running activation on `object` would no longer have
+    /// its current class on `object`'s class chain
+    /// (eq. `live-activation-record-validity`).
+    fn reclassify(&mut self, object: Value, class: Value) -> Result<Value, u32> {
+        let kernel = [
+            Role::AlienClass,
+            Role::FarReferenceClass,
+            Role::ExpatClass,
+            Role::MediumIntegerClass,
+        ];
+        let kernel_class = |vm: &Self, c: Value| kernel.iter().any(|&r| vm.roles.get(r) == c);
+        let old_class = self.class_of(object);
+        if self.heap.format(object) != Some(Format::Regular)
+            || self.heap.flags(object) & (FROZEN | VALUE | SHARED) != 0
+            || kernel_class(self, old_class)
+        {
+            return Err(1);
+        }
+        if self.heap.format(class) != Some(Format::Class)
+            || self.heap.flags(class) & VALUE_CLASS != 0
+            || kernel_class(self, class)
+            || natives::basic_new_regular(&self.heap, &self.roles, class).is_none()
+        {
+            return Err(2);
+        }
+        // Each application in a chain, from the top, with its first slot's
+        // index and its slot count.
+        let chain = |vm: &Self, c: Value| -> Result<Vec<(Value, usize, usize)>, VmError> {
+            let mut applications = Vec::new();
+            let mut k = Some(c);
+            while let Some(a) = k {
+                if applications.len() > MAX_FRAMES {
+                    return Err(VmError::Malformed("cyclic superclass chain"));
+                }
+                let b = vm
+                    .heap
+                    .behavior(a)
+                    .ok_or(VmError::Malformed("class expected"))?;
+                let n = vm
+                    .heap
+                    .mixin(b.mixin())
+                    .ok_or(VmError::Malformed("mixin expected"))?
+                    .slot_count() as usize;
+                applications.push((a, 0, n));
+                k = vm.superclass(a)?;
+            }
+            applications.reverse();
+            let mut first = 0;
+            for e in &mut applications {
+                e.1 = first;
+                first += e.2;
+            }
+            Ok(applications)
+        };
+        let old = chain(self, old_class).map_err(|_| 1u32)?;
+        let new = chain(self, class).map_err(|_| 2u32)?;
+        // A running activation on the object keeps its current class (the
+        // application of its method's mixin), which must stay on the chain.
+        for f in &self.frames {
+            if f.receiver != object {
+                continue;
+            }
+            if let Ok(current) = self.find_application_of(f.mixin, old_class)
+                && !new.iter().any(|&(a, _, _)| a == current)
+            {
+                return Err(2);
+            }
+        }
+        let nil = self.nil();
+        let slots: Vec<Value> = {
+            let before = self.heap.regular_slots(object).expect("checked");
+            new.iter()
+                .flat_map(|&(a, _, n)| {
+                    let kept = old
+                        .iter()
+                        .find(|&&(b, _, _)| b == a)
+                        .map(|&(_, first, _)| first);
+                    (0..n).map(move |j| match kept {
+                        Some(first) => before.get(first + j).copied().unwrap_or(nil),
+                        None => nil,
+                    })
+                })
+                .collect()
+        };
+        let now = self.heap.reshape(object, class, slots);
+        if now != object {
+            let map = BTreeMap::from([(object.as_reference().expect("an object"), now)]);
+            self.forward_everywhere(&map);
+        }
+        self.program_version += 1;
+        self.flush_lookup_cache();
+        Ok(now)
     }
 
     /// Rule Native-Fail: allocates the failure exception and sends it
