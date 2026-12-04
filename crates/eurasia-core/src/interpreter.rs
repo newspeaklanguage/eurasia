@@ -355,12 +355,19 @@ struct CacheEntry {
 /// call `perform: name withArguments: arguments` (`Call`: the name, the
 /// selector's first keyword; the target, the `perform:withArguments:`
 /// method), or `false` (`isKindOf…`, no arguments). `None`: the method
-/// itself runs (`isDead`, `new`, any other class).
+/// itself runs (`isDead`, `new`, any other class). `Unasked`: the method
+/// runs, and the send is not cached, because the kernel has not yet asked
+/// the host how it names methods; once it has, the decision is made for
+/// good. So which way a send goes depends only on the program's state,
+/// never on what the cache holds or evicts: the two ways allocate
+/// differently, and the allocation clock is part of the contract (Eastasia
+/// design, section 3.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AlienSend {
     None,
     Call(Value),
     False,
+    Unasked,
 }
 
 /// A compiled method that compiled code's inline caches enter directly
@@ -1569,6 +1576,8 @@ impl Vm {
                     values[i] = nil;
                 }
             }
+            // A cached decision was made for the old host.
+            self.flush_lookup_cache();
         }
         self.notify_restore_handler("restored");
     }
@@ -2116,7 +2125,7 @@ impl Vm {
             {
                 if e.dnu {
                     return match e.alien {
-                        AlienSend::None => self.send_does_not_understand(
+                        AlienSend::None | AlienSend::Unasked => self.send_does_not_understand(
                             e.target.method,
                             selector,
                             n,
@@ -2156,6 +2165,10 @@ impl Vm {
                         Some(found) => found,
                         None => (AlienSend::None, self.does_not_understand_method(class)?),
                     };
+                    if alien == AlienSend::Unasked {
+                        return self
+                            .send_does_not_understand(method, selector, n, receiver, true, host);
+                    }
                     let header = self.method_header(method)?;
                     self.lookup_cache[i] = Some(CacheEntry {
                         class,
@@ -2534,8 +2547,9 @@ impl Vm {
     /// For a not-understood ordinary send of `selector` with `n` arguments to
     /// an instance of `class`: when `class` is the Alien class, what its
     /// #doesNotUnderstand: would do (see [`AlienSend`]), with the
-    /// `perform:withArguments:` method it would send (a call's target);
-    /// `None` where the method itself must run.
+    /// `perform:withArguments:` method it would send (a call's target), or
+    /// `Unasked` with the #doesNotUnderstand: method while the kernel has
+    /// not asked the host; `None` where the method itself must run.
     fn alien_send(
         &mut self,
         class: Value,
@@ -2556,7 +2570,10 @@ impl Vm {
             if answer == self.roles.get(Role::True) {
                 whole = true;
             } else if answer != self.roles.get(Role::False) {
-                return Ok(None);
+                return Ok(Some((
+                    AlienSend::Unasked,
+                    self.does_not_understand_method(class)?,
+                )));
             }
         }
         let Some(perform) = self.lookup_ordinary(class, b"perform:withArguments:")? else {
