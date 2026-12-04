@@ -2843,6 +2843,11 @@ impl Vm {
                 self.stack.push(answer);
                 Ok(None)
             }
+            // This tree's VM does not reclassify objects (main's VM
+            // implements the formal semantics' changeObjectClass).
+            Outcome::Reclassify(..) => {
+                self.native_failure(native, receiver, args, Reason::Unsupported, host)
+            }
             Outcome::AllInstances(class) => {
                 // Only the instances the roots strongly reach, in the
                 // canonical order (Eastasia design, section 3.3): the
