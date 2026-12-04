@@ -497,6 +497,15 @@ pub struct Vm {
     expats: Vec<(Value, u32)>,
     /// The free expat numbers, lowest first, rebuilt with the index.
     free_expats: BTreeSet<u32>,
+    /// Whether the host was last told of host-held groups
+    /// ([`Host::host_held`]; expat lifetime design, section 5), and so may
+    /// hold some references weakly.
+    host_held_reported: bool,
+    /// The last report's host-held expats, groups and references, for
+    /// measuring ([`Vm::host_held_counts`]).
+    host_held_counts: (usize, usize, usize, u64),
+    /// [`Vm::host_share`] after the last full clearing point.
+    host_share_at_full: usize,
     /// Each live expat's number, by its object (bits) and owner, so that an
     /// object crossing again crosses as the same expat (section 3.2).
     /// Rebuilt whenever objects move ([`Vm::rebuild_expat_index`]).
@@ -613,6 +622,10 @@ const MAX_CALLBACK_NESTING: usize = 64;
 /// The fewest allocations between scheduled collections.
 const MIN_GC_BUDGET: u64 = 1 << 20;
 
+/// Below this many host references and live expats, their growth alone
+/// never makes a full clearing point due ([`Vm::host_share`]).
+const MIN_HOST_SHARE: usize = 4096;
+
 /// Serializes a heap and its roles (the snapshot format's writer). The core
 /// cannot depend on `eurasia-snapshot`, which depends on it, so the embedder
 /// supplies the writer; `vm snapshot` fails with `unsupported` without one.
@@ -647,6 +660,9 @@ impl Vm {
             expats: Vec::new(),
             expat_index: BTreeMap::new(),
             free_expats: BTreeSet::new(),
+            host_held_reported: false,
+            host_held_counts: (0, 0, 0, 0),
+            host_share_at_full: 0,
             callback_depth: 0,
             exhausted: None,
             host_references: BTreeSet::new(),
@@ -921,10 +937,46 @@ impl Vm {
                 });
                 if full {
                     self.release_host_references(host);
+                    self.report_host_held(host);
+                    self.host_share_at_full = self.host_share();
                 }
                 statistics
             }
         }
+    }
+
+    /// After a full collection at a clearing point (expat lifetime design,
+    /// section 5): tells the host which expats only it holds, in groups,
+    /// with the references that only those expats reach
+    /// ([`Host::host_held`]), so that it may hold those weakly until it
+    /// enters through one of the group's expats. A host that was told of
+    /// groups is told again at every full clearing point, if only that
+    /// there are none, since that is when it makes everything strong again.
+    fn report_host_held(&mut self, host: &mut dyn Host) {
+        if self.host_references.is_empty() && !self.host_held_reported {
+            return;
+        }
+        let found = if self.host_references.is_empty() || self.expat_index.is_empty() {
+            gc::HostHeld {
+                groups: Vec::new(),
+                held: 0,
+            }
+        } else {
+            let roots = self.roots_except_expats();
+            let expats: Vec<Value> = self.expats.iter().map(|&(v, _)| v).collect();
+            let (heap, roles) = (&self.heap, &self.roles);
+            heap.host_held_groups(&roots, &expats, self.nil(), |v| {
+                natives::alien_reference_in(heap, roles, v)
+            })
+        };
+        self.host_held_counts = (
+            found.held,
+            found.groups.len(),
+            found.groups.iter().map(|g| g.1.len()).sum(),
+            self.host_held_counts.3 + 1,
+        );
+        self.host_held_reported = !found.groups.is_empty();
+        host.host_held(&found.groups);
     }
 
     /// Rebuilds [`Vm::expat_index`] from the table, after objects moved.
@@ -976,6 +1028,117 @@ impl Vm {
             .filter(|&&(_, owner)| owner < FREE_EXPAT)
             .count();
         (live, self.expats.len())
+    }
+
+    /// What the last full clearing point found, for measuring: how many
+    /// expats only the host held, in how many groups that weaken
+    /// references, and how many references those groups weaken (expat
+    /// lifetime design, section 5); and how many reports there were.
+    pub fn host_held_counts(&self) -> (usize, usize, usize, u64) {
+        self.host_held_counts
+    }
+
+    /// Diagnostic: what keeps the host references that the VM's own roots
+    /// reach (phase 1 of the expat lifetime design's two-phase mark) alive.
+    /// Counts the shortest paths to them by their first `head` objects from
+    /// the root, and by their last `tail` objects; answers the `top` most
+    /// common of each, one per line.
+    pub fn retention_report(&self, head: usize, tail: usize, top: usize) -> String {
+        let text = |v: Value| {
+            self.heap.string_bytes(v).map_or(String::from("?"), |b| {
+                String::from_utf8_lossy(b).into_owned()
+            })
+        };
+        let describe = |v: Value| -> String {
+            if let Some(c) = self.heap.closure(v) {
+                return alloc::format!("[{}]", self.method_name(c.defining()));
+            }
+            if let Some(a) = self.heap.activation(v) {
+                return alloc::format!("act {}", self.method_name(a.method()));
+            }
+            if self.heap.method(v).is_some() {
+                return alloc::format!("method {}", self.method_name(v));
+            }
+            let class = self.class_of(v);
+            match self.heap.behavior(class) {
+                Some(b) => {
+                    let name = text(b.name());
+                    match self.heap.behavior(self.class_of(class)) {
+                        Some(_) if self.heap.behavior(v).is_some() => {
+                            alloc::format!("class {}", text(self.heap.behavior(v).unwrap().name()))
+                        }
+                        _ => name,
+                    }
+                }
+                None => String::from("?"),
+            }
+        };
+        let mut labels: Vec<String> = self
+            .roles
+            .pairs()
+            .map(|(r, _)| alloc::format!("role {}", r.name()))
+            .collect();
+        labels.extend(self.stack.iter().map(|_| String::from("stack")));
+        for _ in &self.frames {
+            labels.push(String::from("frame"));
+        }
+        let roots = self.roots_except_expats();
+        while labels.len() < roots.len() {
+            labels.push(String::from("frame/actor/symbol"));
+        }
+        let (heap, roles) = (&self.heap, &self.roles);
+        let mut heads: BTreeMap<String, (usize, BTreeSet<u64>, BTreeSet<u64>)> = BTreeMap::new();
+        let mut tails: BTreeMap<String, usize> = BTreeMap::new();
+        let mut total = 0usize;
+        heap.paths_to(
+            &roots,
+            |v| natives::alien_reference_in(heap, roles, v).is_some(),
+            |root, path| {
+                total += 1;
+                let mut h = labels[root].clone();
+                for &v in path.iter().take(head) {
+                    h.push_str(" > ");
+                    h.push_str(&describe(v));
+                }
+                let e = heads.entry(h).or_default();
+                e.0 += 1;
+                if let Some(&v) = path.get(head) {
+                    e.1.insert(v.to_bits());
+                }
+                if let Some(&v) = path.get(head.wrapping_sub(1)) {
+                    e.2.insert(v.to_bits());
+                }
+                let mut t = String::new();
+                for &v in &path[path.len().saturating_sub(tail)..] {
+                    t.push_str(" > ");
+                    t.push_str(&describe(v));
+                }
+                *tails
+                    .entry(alloc::format!("len {:>3}{t}", path.len().min(999)))
+                    .or_default() += 1;
+            },
+        );
+        let mut out = alloc::format!("{total} Aliens reached from the roots\n");
+        // By head, with how many distinct objects follow the head.
+        let heads: BTreeMap<String, usize> = heads
+            .into_iter()
+            .map(|(h, (n, next, last))| {
+                (
+                    alloc::format!("{h} ({} distinct last, {} next)", last.len(), next.len()),
+                    n,
+                )
+            })
+            .collect();
+        for (title, map) in [("BY HEAD", &heads), ("BY TAIL", &tails)] {
+            out.push_str(title);
+            out.push('\n');
+            let mut v: Vec<(&String, &usize)> = map.iter().collect();
+            v.sort_by(|a, b| b.1.cmp(a.1));
+            for (s, n) in v.into_iter().take(top) {
+                out.push_str(&alloc::format!("{n:>7} {s}\n"));
+            }
+        }
+        out
     }
 
     /// `vm releaseExpat: object`: makes the running actor's expat for
@@ -1106,8 +1269,18 @@ impl Vm {
 
     fn scheduled_collection(&mut self, host: &mut dyn Host) -> gc::Statistics {
         let full = self.heap.full_collection_due()
+            || self.host_share() > 2 * self.host_share_at_full.max(MIN_HOST_SHARE)
             || (self.gc_stress.is_some() && self.collections % 4 == 3);
         self.clearing_point(full, host)
+    }
+
+    /// The host references and live expats the VM holds. Only a full
+    /// clearing point lets go of them (expat lifetime design, section 5.6),
+    /// and they can pile up while the heap's old objects do not double (a
+    /// page that renders over and over), so a full one is also due when
+    /// they have doubled since the last.
+    fn host_share(&self) -> usize {
+        self.host_references.len() + self.expat_index.len()
     }
 
     fn collect(&mut self, kind: Collection) -> gc::Statistics {
@@ -1253,6 +1426,15 @@ impl Vm {
     fn roots(&self) -> Vec<Value> {
         // The order is that of the canonical walk (`allInstancesOf:`): the
         // roles, then the machine state as a checkpoint writes it.
+        let mut roots = self.roots_except_expats();
+        let at = roots.len() - self.symbols.len();
+        roots.splice(at..at, self.expats.iter().map(|&(c, _)| c));
+        roots
+    }
+
+    /// The roots but the expats' objects: phase 1 of the expat lifetime
+    /// design's two-phase mark (section 5.2).
+    fn roots_except_expats(&self) -> Vec<Value> {
         let mut roots: Vec<Value> = self.roles.pairs().map(|(_, v)| v).collect();
         roots.extend(self.stack.iter().copied());
         for f in &self.frames {
@@ -1264,7 +1446,6 @@ impl Vm {
             roots.push(a.message_loop);
             roots.extend(a.mailbox.iter().copied());
         }
-        roots.extend(self.expats.iter().map(|&(c, _)| c));
         roots.extend(self.symbols.values().copied());
         roots
     }
@@ -3237,6 +3418,13 @@ impl Vm {
                 Ok(None)
             }
             Outcome::AllInstances(class) => {
+                // The walk reaches what only the host holds through expats,
+                // so the host must hold all of it strongly again (expat
+                // lifetime design, section 5.4).
+                if self.host_held_reported {
+                    host.host_held(&[]);
+                    self.host_held_reported = false;
+                }
                 // Only the instances the roots strongly reach, in the
                 // canonical order (Eastasia design, section 3.3): the
                 // order a walk from the roots reaches them, which the

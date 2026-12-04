@@ -58,7 +58,7 @@ PRIMORDIALSOUP=${PRIMORDIALSOUP:-$EURASIA/../primordialsoup}
 P=$PRIMORDIALSOUP/newspeak
 OUT=$EURASIA/target/replay
 mkdir -p "$OUT"
-for image in target/kerneltests/base.eus target/reflection/debugger/base.eus target/web/js/base.eus target/web/cbprobe/base.eus target/web/dropprobe/base.eus; do
+for image in target/kerneltests/base.eus target/reflection/debugger/base.eus target/web/js/base.eus target/web/cbprobe/base.eus target/web/dropprobe/base.eus target/web/cycleprobe/base.eus; do
   [ -f "$image" ] || { echo "$image is missing: run kernel-tests.sh, reflection-tests.sh and web-tests.sh first"; exit 1; }
 done
 cargo build -q --release -p eurasia-native
@@ -141,7 +141,15 @@ n=$(checkpoints "$OUT/drop.log")
 for c in $(seq 0 $((n - 1))); do
   replays "$OUT/drop.log" "$c" || { cat "$OUT/replay.err"; echo "the drop probe did not replay from checkpoint $c"; exit 1; }
 done
-echo "the kernel tests (with checkpoints), the JS tests and the expat drops (from the start and from each of $n checkpoints) replay"
+EURASIA_RECORD="$OUT/cycle.log" EURASIA_RECORD_EVERY=1000 node --expose-gc web/run-node.mjs "$WASM" target/web/cycleprobe/base.eus > "$OUT/cycle.txt" 2>&1 || true
+grep -q "^markers kept: 1$" "$OUT/cycle.txt" || { cat "$OUT/cycle.txt"; echo "the cycle probe did not collect while recording"; exit 1; }
+replays "$OUT/cycle.log" || { cat "$OUT/replay.err"; exit 1; }
+cmp "$OUT/cycle.txt" "$OUT/replayed.txt" || { echo "the cycle probe replay printed differently"; exit 1; }
+m=$(checkpoints "$OUT/cycle.log")
+for c in $(seq 0 $((m - 1))); do
+  replays "$OUT/cycle.log" "$c" || { cat "$OUT/replay.err"; echo "the cycle probe did not replay from checkpoint $c"; exit 1; }
+done
+echo "the kernel tests (with checkpoints), the JS tests, the expat drops (from the start and from each of $n checkpoints) and the cycles through the host (from each of $m) replay"
 
 echo "== a checkpoint restored into a new host"
 mkdir -p "$OUT/restore"

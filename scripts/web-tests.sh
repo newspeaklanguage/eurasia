@@ -177,6 +177,41 @@ done
 node --expose-gc web/run-node.mjs "$WASM" "$OUT/dropprobe/base.eus" nogc > "$OUT/dropprobe/control.txt" 2>&1 || true
 grep -q "^objects kept: 1000$" "$OUT/dropprobe/control.txt" || { cat "$OUT/dropprobe/control.txt"; echo "the control let go without a JavaScript collection"; exit 1; }
 
+echo "== cycles through the host are collected (EurasiaExpatCycleProbe)"
+# A full clearing point tells the host which references only expats it holds
+# reach (Host::host_held; EURASIA_EXPAT_LIFETIME_DESIGN_2026-12-02.md, section
+# 5), which it then holds weakly, kept alive by those expats' wrappers and held
+# strongly again on entry: of 1000 objects each in a cycle with its own
+# listener, only the one kept in a slot stays, and an object only a closure
+# JavaScript holds survives being stored by that closure. Each control goes
+# red: never weakly (off) keeps all 1000, and without the wrappers keeping
+# (nokeep) or entry strengthening (nostrengthen) the stored Alien is dead.
+mkdir -p "$OUT/cycleprobe"
+"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+  "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaExpatCycleProbe.ns" \
+  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$OUT/cycleprobe/genesis.eus" > "$OUT/cycleprobe/package.log"
+(cd "$OUT/cycleprobe" && "$EURASIA/target/release/eurasia" genesis.eus base.eus > /dev/null)
+CYCLED='markers kept: 1
+the kept object'"'"'s closure answers: 10
+entering the held closure: entered
+resurrected: kept
+after a collection: kept'
+for jit in 0 1; do
+  EURASIA_JIT=$jit EURASIA_WEB_STATS=1 node --expose-gc web/run-node.mjs "$WASM" "$OUT/cycleprobe/base.eus" > "$OUT/cycleprobe/output.txt" 2> "$OUT/cycleprobe/stats.txt" || true
+  cat "$OUT/cycleprobe/output.txt" "$OUT/cycleprobe/stats.txt"
+  [ "$(cat "$OUT/cycleprobe/output.txt")" = "$CYCLED" ] || { echo "a cycle through the host was not collected"; exit 1; }
+  REFS=$(sed -n 's/^eurasia: at exit, .*; host references: \([0-9]*\),.*/\1/p' "$OUT/cycleprobe/stats.txt")
+  [ -n "$REFS" ] && [ "$REFS" -lt 10 ] || { echo "host references in cycles were not released (${REFS:-?})"; exit 1; }
+done
+EURASIA_HOST_HELD=off node --expose-gc web/run-node.mjs "$WASM" "$OUT/cycleprobe/base.eus" > "$OUT/cycleprobe/control.txt" 2>&1 || true
+grep -q "^markers kept: 1000$" "$OUT/cycleprobe/control.txt" || { cat "$OUT/cycleprobe/control.txt"; echo "the control collected cycles without holding weakly"; exit 1; }
+for mode in nokeep nostrengthen; do
+  EURASIA_HOST_HELD=$mode node --expose-gc web/run-node.mjs "$WASM" "$OUT/cycleprobe/base.eus" > "$OUT/cycleprobe/control.txt" 2>&1 || true
+  grep -q "^resurrected: kept$" "$OUT/cycleprobe/control.txt" && { cat "$OUT/cycleprobe/control.txt"; echo "the $mode control kept the stored object: the probe does not test it"; exit 1; }
+  grep -q "AlienAt failed: dead" "$OUT/cycleprobe/control.txt" || { cat "$OUT/cycleprobe/control.txt"; echo "the $mode control failed otherwise"; exit 1; }
+done
+
 echo "== the JS FFI and callbacks: JSTesting and EurasiaHostTesting on wasm"
 # psoup's native VM cannot run these (a failing JS primitive halts it), so
 # they are not in the differential kernel tests: the kernel test runner is

@@ -549,6 +549,204 @@ impl Heap {
     }
 }
 
+/// The host-held expats in groups, each with the host references only
+/// it reaches (expat lifetime design, section 5.2): what a full clearing
+/// point reports to [`crate::host::Host::host_held`].
+pub type HostHeldGroups = Vec<(Vec<u32>, Vec<u32>)>;
+
+/// What a two-phase mark found ([`Heap::host_held_groups`]): the groups
+/// that weaken references, and how many expats were host-held in all.
+pub struct HostHeld {
+    /// The groups that weaken references.
+    pub groups: HostHeldGroups,
+    /// How many expats only the host held.
+    pub held: usize,
+}
+
+impl Heap {
+    /// The two-phase mark of the expat lifetime design, section 5.2, on a
+    /// heap that holds only live objects (just after a full collection).
+    /// Phase 1 marks from `roots` (every root but the expats); phase 2 from
+    /// each of `expats` (the expat table's objects, by number; `nil` for a
+    /// free or released one) not marked in phase 1, a *host-held* one.
+    /// Weak arrays and ephemerons are traced as if strong in both phases
+    /// (section 5.4). Expats whose traversals meet, or that reach the same
+    /// host reference, are one group. Answers, for each group that reaches
+    /// host references, its expats' numbers and those of its references
+    /// (`reference` tells an Alien's) that nothing in phase 1 reaches.
+    /// Marks only: nothing moves or clears.
+    pub fn host_held_groups(
+        &self,
+        roots: &[Value],
+        expats: &[Value],
+        nil: Value,
+        reference: impl Fn(Value) -> Option<u32>,
+    ) -> HostHeld {
+        let mut m = Marker {
+            start: 0,
+            marked: vec![0; self.words.len().div_ceil(64)],
+            work: Vec::new(),
+        };
+        let referents = |o: usize, f: &mut dyn FnMut(Value)| {
+            f(self.words[o]);
+            if self.code_at(o).has_references() {
+                let n = self.object_words(o);
+                self.words[o + HEADER..o + n].iter().for_each(|&w| f(w));
+            }
+        };
+        let at = |o: usize| Value::reference(o as u64).expect("in range");
+
+        // Phase 1, noting the references it reaches.
+        let mut strong = alloc::collections::BTreeSet::new();
+        m.mark(self, nil);
+        roots.iter().for_each(|&v| m.mark(self, v));
+        while let Some(o) = m.work.pop() {
+            if let Some(r) = reference(at(o)) {
+                strong.insert(r);
+            }
+            referents(o, &mut |v| m.mark(self, v));
+        }
+
+        // Phase 2: each object records the first traversal to reach it.
+        let mut parent: Vec<u32> = (0..expats.len() as u32).collect();
+        fn find(parent: &mut [u32], mut i: u32) -> u32 {
+            while parent[i as usize] != i {
+                let p = parent[parent[i as usize] as usize];
+                parent[i as usize] = p;
+                i = p;
+            }
+            i
+        }
+        fn union(parent: &mut [u32], a: u32, b: u32) {
+            let (a, b) = (find(parent, a), find(parent, b));
+            if a != b {
+                parent[a.max(b) as usize] = a.min(b);
+            }
+        }
+        let mut first: BTreeMap<usize, u32> = BTreeMap::new();
+        let mut held = Vec::new();
+        for (i, &v) in expats.iter().enumerate() {
+            let i = i as u32;
+            let Some(o) = self.start(v) else { continue };
+            if m.bit(o) {
+                if let Some(&f) = first.get(&o) {
+                    held.push(i);
+                    union(&mut parent, i, f);
+                }
+                continue;
+            }
+            held.push(i);
+            m.mark(self, v);
+            first.insert(o, i);
+            while let Some(o) = m.work.pop() {
+                referents(o, &mut |w| {
+                    let Some(p) = self.start(w) else { return };
+                    if !m.bit(p) {
+                        m.mark(self, w);
+                        first.insert(p, i);
+                    } else if let Some(&f) = first.get(&p)
+                        && f != i
+                    {
+                        union(&mut parent, i, f);
+                    }
+                });
+            }
+        }
+
+        // The references each group reaches; one reached from two groups
+        // joins them.
+        let mut owner: BTreeMap<u32, u32> = BTreeMap::new();
+        for (&o, &i) in &first {
+            if let Some(r) = reference(at(o)) {
+                match owner.get(&r) {
+                    Some(&j) => union(&mut parent, i, j),
+                    None => {
+                        owner.insert(r, i);
+                    }
+                }
+            }
+        }
+        let mut groups: BTreeMap<u32, (Vec<u32>, Vec<u32>)> = BTreeMap::new();
+        for (&r, &i) in &owner {
+            if !strong.contains(&r) {
+                groups.entry(find(&mut parent, i)).or_default().1.push(r);
+            }
+        }
+        for &i in &held {
+            if let Some(g) = groups.get_mut(&find(&mut parent, i)) {
+                g.0.push(i);
+            }
+        }
+        HostHeld {
+            groups: groups.into_values().collect(),
+            held: held.len(),
+        }
+    }
+
+    /// Diagnostic: a shortest path from `roots` to each object `target`
+    /// picks, tracing weak arrays and ephemerons as strong (as phase 1 of
+    /// [`Heap::host_held_groups`] does). `f` gets the index of the path's
+    /// root and the path's objects, the root first and the target last.
+    pub fn paths_to(
+        &self,
+        roots: &[Value],
+        target: impl Fn(Value) -> bool,
+        mut f: impl FnMut(usize, &[Value]),
+    ) {
+        let mut m = Marker {
+            start: 0,
+            marked: vec![0; self.words.len().div_ceil(64)],
+            work: Vec::new(),
+        };
+        let at = |o: usize| Value::reference(o as u64).expect("in range");
+        // Each reached object's parent (usize::MAX - root index for a root).
+        let mut parent: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut queue = alloc::collections::VecDeque::new();
+        for (i, &v) in roots.iter().enumerate() {
+            if let Some(o) = self.start(v)
+                && !m.bit(o)
+            {
+                m.mark(self, v);
+                m.work.clear();
+                parent.insert(o, usize::MAX - i);
+                queue.push_back(o);
+            }
+        }
+        let mut path = Vec::new();
+        while let Some(o) = queue.pop_front() {
+            if target(at(o)) {
+                path.clear();
+                let mut p = o;
+                let root = loop {
+                    path.push(at(p));
+                    let q = parent[&p];
+                    if q > self.words.len() {
+                        break usize::MAX - q;
+                    }
+                    p = q;
+                };
+                path.reverse();
+                f(root, &path);
+            }
+            let mut visit = |w: Value| {
+                if let Some(p) = self.start(w)
+                    && !m.bit(p)
+                {
+                    m.mark(self, w);
+                    m.work.clear();
+                    parent.insert(p, o);
+                    queue.push_back(p);
+                }
+            };
+            visit(self.words[o]);
+            if self.code_at(o).has_references() {
+                let n = self.object_words(o);
+                self.words[o + HEADER..o + n].iter().for_each(|&w| visit(w));
+            }
+        }
+    }
+}
+
 /// An object a minor collection rewrites: an old one (a word offset in the
 /// arena) or a copy (an offset in the copies).
 #[derive(Clone, Copy)]
@@ -901,6 +1099,47 @@ mod tests {
         let e = h.fields(weak).unwrap();
         assert_eq!(e[0], nil);
         assert_eq!(e[1], fwd.forward(young_kept));
+    }
+
+    #[test]
+    fn host_held_expats_are_grouped_with_the_references_only_they_reach() {
+        let (mut h, nil, class) = heap();
+        let alien = |h: &mut Heap| object(h, class, Vec::new());
+        let (a1, a2, a3, a5, a5b) = (
+            alien(&mut h),
+            alien(&mut h),
+            alien(&mut h),
+            alien(&mut h),
+            alien(&mut h),
+        );
+        let shared = object(&mut h, class, Vec::new());
+        let root = object(&mut h, class, alloc::vec![shared]);
+        let weak = h.allocate(class, Space::Actor(0), Body::WeakArray(alloc::vec![a3]));
+        // 0 reaches a root's object (which stops it) and reference 1.
+        let e0 = object(&mut h, class, alloc::vec![shared, a1]);
+        // 1 and 2 meet at b, which reaches reference 2.
+        let b = object(&mut h, class, alloc::vec![a2]);
+        let e1 = object(&mut h, class, alloc::vec![b]);
+        let e2 = object(&mut h, class, alloc::vec![b]);
+        // 3's reference is reached from a root weak array: strong.
+        let e3 = object(&mut h, class, alloc::vec![a3]);
+        // 4 and 5 reach two Aliens of one reference.
+        let e4 = object(&mut h, class, alloc::vec![a5]);
+        let e5 = object(&mut h, class, alloc::vec![a5b]);
+        let expats = [e0, e1, e2, e3, e4, e5, root, nil];
+        let references = [(a1, 1), (a2, 2), (a3, 3), (a5, 5), (a5b, 5)];
+        let found = h.host_held_groups(&[root, weak], &expats, nil, |v| {
+            references.iter().find(|&&(a, _)| a == v).map(|&(_, r)| r)
+        });
+        assert_eq!(found.held, 6);
+        assert_eq!(
+            found.groups,
+            alloc::vec![
+                (alloc::vec![0], alloc::vec![1]),
+                (alloc::vec![1, 2], alloc::vec![2]),
+                (alloc::vec![4, 5], alloc::vec![5]),
+            ]
+        );
     }
 
     #[test]

@@ -208,7 +208,11 @@ pub extern "C" fn eurasia_exit_code() -> i32 {
 /// Heap statistics, for measuring (not for programs): `which` 0 is the
 /// number of objects, 1 the arena's words, 2 the collections so far, 3 the
 /// expats that still name an object, 4 the expat numbers ever given out
-/// (released ones included); -1 when there is no VM or it is running.
+/// (released ones included); at the last full clearing point, 5 the expats
+/// only the host held, 6 the groups of them that weaken references and 7
+/// those references (expat lifetime design, section 5), and 8 the reports
+/// so far; -1 when there is
+/// no VM or it is running.
 #[unsafe(no_mangle)]
 pub extern "C" fn eurasia_heap_stat(which: u32) -> f64 {
     STATE
@@ -222,6 +226,10 @@ pub extern "C" fn eurasia_heap_stat(which: u32) -> f64 {
                 (Some(vm), 2) => vm.collections() as f64,
                 (Some(vm), 3) => vm.expat_counts().0 as f64,
                 (Some(vm), 4) => vm.expat_counts().1 as f64,
+                (Some(vm), 5) => vm.host_held_counts().0 as f64,
+                (Some(vm), 6) => vm.host_held_counts().1 as f64,
+                (Some(vm), 7) => vm.host_held_counts().2 as f64,
+                (Some(vm), 8) => vm.host_held_counts().3 as f64,
                 _ => -1.0,
             }
         })
@@ -453,6 +461,21 @@ pub extern "C" fn eurasia_record(every: f64, keep: f64) {
 pub extern "C" fn eurasia_log() -> usize {
     STATE.with_borrow_mut(|s| {
         s.buffer = s.log.as_ref().map(Log::encode).unwrap_or_default();
+        s.buffer.len()
+    })
+}
+
+/// Diagnostic, between turns: what keeps the host references the VM's own
+/// roots reach alive ([`Vm::retention_report`]), into the buffer (UTF-8);
+/// answers its length.
+#[unsafe(no_mangle)]
+pub extern "C" fn eurasia_retention(head: u32, tail: u32, top: u32) -> usize {
+    STATE.with_borrow_mut(|s| {
+        let report = match &s.vm {
+            Some(vm) => vm.retention_report(head as usize, tail as usize, top as usize),
+            None => String::from("no VM"),
+        };
+        s.buffer = report.into_bytes();
         s.buffer.len()
     })
 }
@@ -772,6 +795,10 @@ impl Host for WebHost {
         imports::dropped()
     }
 
+    fn host_held(&mut self, groups: &[(Vec<u32>, Vec<u32>)]) {
+        imports::host_held(groups);
+    }
+
     fn host_operation(
         &mut self,
         op: HostOp,
@@ -892,6 +919,7 @@ mod imports {
         fn ffi_perform(op: i32, receiver: u32) -> i32;
         fn ffi_release(ptr: *const u32, len: usize);
         fn ffi_next_dropped() -> i32;
+        fn ffi_host_held(ptr: *const u32, len: usize);
         fn ffi_result_number() -> f64;
         fn ffi_result_string_length() -> usize;
         fn ffi_result_string_copy(ptr: *mut u8);
@@ -939,6 +967,22 @@ mod imports {
     pub fn release(references: &[u32]) {
         // SAFETY: the host reads `len` numbers at `ptr` during the call.
         unsafe { ffi_release(references.as_ptr(), references.len()) }
+    }
+
+    /// Tells the host which expats only it holds, and the references only
+    /// they reach ([`Host::host_held`]), as one run of numbers: for each
+    /// group, its expats' count and numbers, then its references' count
+    /// and numbers.
+    pub fn host_held(groups: &[(Vec<u32>, Vec<u32>)]) {
+        let mut words = Vec::new();
+        for (expats, references) in groups {
+            words.push(expats.len() as u32);
+            words.extend_from_slice(expats);
+            words.push(references.len() as u32);
+            words.extend_from_slice(references);
+        }
+        // SAFETY: the host reads `len` numbers at `ptr` during the call.
+        unsafe { ffi_host_held(words.as_ptr(), words.len()) }
     }
 
     /// The expats whose wrappers the host's collector freed since it was
@@ -1096,6 +1140,11 @@ mod imports {
     /// Without a JavaScript host nothing is dropped.
     pub fn dropped() -> Vec<u32> {
         Vec::new()
+    }
+
+    /// Without a JavaScript host nothing is held weakly.
+    pub fn host_held(groups: &[(Vec<u32>, Vec<u32>)]) {
+        let _ = groups;
     }
 
     /// Without a JavaScript host every operation raises.

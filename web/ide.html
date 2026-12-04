@@ -164,6 +164,7 @@ body { margin: 0; background: #fff; }
         controls = c;
         // For measuring from the console: heap, expats, host references.
         window.eurasiaStats = () => controls.stats();
+        window.eurasiaRetention = (...a) => controls.retention(...a);
       },
       // The IDE hands over a genesis image (Mirrors>>deliverImage:named:)
       // with a JSON request ({kind: 'bundle', name, hopscotch, images}): a

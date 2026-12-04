@@ -71,13 +71,80 @@ function hostObjects(bytesAt, decoder, encoder, link) {
     return f;
   };
   link.wrappers = () => wrappers.size;
+  // At a full clearing point the VM names the expats only this host holds,
+  // in groups, each with the references only it reaches (ffi_host_held,
+  // Host::host_held; expat lifetime design, section 5). Such a reference's
+  // slot holds WEAK and `weakRefs` a WeakRef to its object, which each of the
+  // group's wrappers keeps alive (`keep`, a WeakMap, so an ephemeron): the
+  // object can die only with all of them, a cycle through the page (element,
+  // listener, wrapper, element) included. Every entry through an expat goes
+  // through `enter`, which first holds its group's references strongly again,
+  // until the next report. One whose object died (with its whole group,
+  // which nothing can enter now) holds DEAD until the VM releases it.
+  const WEAK = {};
+  const DEAD = {};
+  const weakRefs = new Map();
+  let groupOf = new Map();
+  let keep = new WeakMap();
+  link.weakReferences = () => weakRefs.size;
+  const strengthen = (r) => {
+    if (refs[r] !== WEAK) return;
+    const o = weakRefs.get(r).deref();
+    refs[r] = o === undefined ? DEAD : o;
+    weakRefs.delete(r);
+  };
+  const enter = (id) => {
+    const group = groupOf.get(id);
+    if (group !== undefined && link.hostHeld !== 'nostrengthen') {
+      for (const e of group.expats) groupOf.delete(e);
+      for (const r of group.references) strengthen(r);
+    }
+    return link.exports.eurasia_callback(id);
+  };
+  const hostHeld = (words) => {
+    for (const r of [...weakRefs.keys()]) strengthen(r);
+    groupOf = new Map();
+    keep = new WeakMap();
+    if (link.hostHeld === 'off') return;
+    let i = 0;
+    while (i < words.length) {
+      const expats = words.subarray(i + 1, i + 1 + words[i]);
+      i += 1 + expats.length;
+      const references = [];
+      const objects = [];
+      for (const r of words.subarray(i + 1, i + 1 + words[i])) {
+        const o = refs[r];
+        if (o === undefined || o === DEAD) continue;
+        let w;
+        try { w = new WeakRef(o); } catch { continue; }
+        weakRefs.set(r, w);
+        refs[r] = WEAK;
+        references.push(r);
+        objects.push(o);
+      }
+      i += 1 + words[i];
+      if (references.length === 0) continue;
+      const group = { expats: [...expats], references };
+      for (const e of group.expats) {
+        groupOf.set(e, group);
+        const f = wrappers.get(e)?.deref();
+        if (f !== undefined && link.hostHeld !== 'nokeep') keep.set(f, objects);
+      }
+    }
+  };
+  const live = (r) => {
+    const o = refs[r];
+    if (o !== WEAK) return o;
+    const t = weakRefs.get(r).deref();
+    return t === undefined ? DEAD : t;
+  };
   const expat = (id) => function (...args) {
     callArguments = args;
     const idle = link.depth === 0;
     link.depth += 1;
     let status;
     try {
-      status = link.exports.eurasia_callback(id);
+      status = enter(id);
     } finally {
       link.depth -= 1;
     }
@@ -118,16 +185,17 @@ function hostObjects(bytesAt, decoder, encoder, link) {
     ffi_arg_bool: (b) => { staged.push(b !== 0); },
     ffi_arg_number: (x) => { staged.push(x); },
     ffi_arg_string: (ptr, len) => { staged.push(decoder.decode(bytesAt(ptr, len))); },
-    ffi_arg_ref: (r) => { staged.push(refs[r]); },
+    ffi_arg_ref: (r) => { staged.push(live(r)); },
     ffi_arg_expat: (id) => { staged.push(wrapperFor(id)); },
     cb_arg_count: () => callArguments.length,
     cb_arg: (i) => answer(callArguments[i]),
     ffi_perform: (op, receiver) => {
       const args = staged;
       staged = [];
-      if (receiver >= refs.length) return 7;
+      const o = receiver < refs.length ? live(receiver) : DEAD;
+      if (o === DEAD) return 7;
       try {
-        return answer(operations[op](refs[receiver], args));
+        return answer(operations[op](o, args));
       } catch (e) {
         string = encoder.encode(String(e));
         return 6;
@@ -136,10 +204,11 @@ function hostObjects(bytesAt, decoder, encoder, link) {
     ffi_release: (ptr, len) => {
       const released = new Uint32Array(bytesAt(ptr, len * 4).slice().buffer);
       for (const r of released) {
-        if (r > 1 && r < refs.length && refs[r] !== undefined) { refs[r] = undefined; free.push(r); }
+        if (r > 1 && r < refs.length && refs[r] !== undefined) { weakRefs.delete(r); refs[r] = undefined; free.push(r); }
       }
     },
     ffi_next_dropped: () => (dropped.length > 0 ? dropped.shift() : -1),
+    ffi_host_held: (ptr, len) => { hostHeld(new Uint32Array(bytesAt(ptr, len * 4).slice().buffer)); },
     ffi_result_number: () => number,
     ffi_result_string_length: () => string.length,
     ffi_result_string_copy: (ptr) => { bytesAt(ptr, string.length).set(string); },
@@ -164,6 +233,11 @@ function hostObjects(bytesAt, decoder, encoder, link) {
 // it while the VM is not running (from a timer or an event of the page's
 // own, not from a callback into Newspeak).
 //
+// `hostHeld` is for tests (expat lifetime design, section 6): 'off' holds
+// every reference strongly whatever the VM reports; 'nokeep' and
+// 'nostrengthen' leave out one of the two safeguards of holding some weakly,
+// so that a probe can show it needs both. Anything else ('on'): as designed.
+//
 // When the program saves its image (Actors>>saveImage:), `onSaveImage` is
 // given the name and the image's bytes (a copy), to keep as the page sees
 // fit; without one the image is dropped, with a warning.
@@ -179,9 +253,9 @@ function hostObjects(bytesAt, decoder, encoder, link) {
 // `files`, when given ({read(path) -> bytes, write(path, bytes)}: Node's),
 // serves the program's file input and output (`vm readFile:`,
 // `vm writeBytes:toFile:`); without it they fail (a page has no files).
-export async function run(wasm, snapshot, { print = console.log, record, keep = 0, jit = 0, names = false, gcStress = 0, args = [], files, stopped = false, onStart, onSaveImage, onDeliverImage } = {}) {
+export async function run(wasm, snapshot, { print = console.log, record, keep = 0, jit = 0, names = false, gcStress = 0, args = [], files, stopped = false, onStart, onSaveImage, onDeliverImage, hostHeld = 'on' } = {}) {
   let memory = null;
-  const link = { exports: null, depth: 0, afterIdleCallback: () => {} };
+  const link = { exports: null, depth: 0, afterIdleCallback: () => {}, hostHeld };
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   const bytesAt = (ptr, len) => new Uint8Array(memory.buffer, ptr, len);
@@ -289,8 +363,15 @@ export async function run(wasm, snapshot, { print = console.log, record, keep = 
     // references live.
     stats: () => {
       if (link.depth > 0) return null;
-      const [objects, words, collections, expats, expatNumbers] = [0, 1, 2, 3, 4].map((i) => vm.eurasia_heap_stat(i));
-      return { objects, words, collections, expats, expatNumbers, references: link.references() };
+      const [objects, words, collections, expats, expatNumbers, hostHeld, groups, groupReferences, reports] = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => vm.eurasia_heap_stat(i));
+      return { objects, words, collections, expats, expatNumbers, references: link.references(), weakReferences: link.weakReferences(), hostHeld, groups, groupReferences, reports };
+    },
+    // Diagnostic, between turns: the commonest paths that keep the host
+    // references the VM's own roots reach alive (Vm::retention_report).
+    retention: (head = 8, tail = 6, top = 25) => {
+      if (link.depth > 0) return null;
+      const n = vm.eurasia_retention(head, tail, top);
+      return decoder.decode(bytesAt(vm.eurasia_buffer_address(), n));
     },
   });
 

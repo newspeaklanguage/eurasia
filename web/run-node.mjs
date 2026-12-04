@@ -7,10 +7,11 @@
 // the VM fails). With EURASIA_WEB_STATS set, it reports on stderr how many
 // times the run waited for a timer and how many host references were live
 // when it first returned, and at exit how many expats and host references
-// were live. With EURASIA_RECORD set to a path, it
-// records the session (with a checkpoint after every EURASIA_RECORD_EVERY
-// allocations, default none; keeping the last EURASIA_RECORD_KEEP of them,
-// default all) and writes the log there when Node exits.
+// were live (and how many of those were held weakly). With EURASIA_RECORD
+// set to a path, it records the session (with a checkpoint after every
+// EURASIA_RECORD_EVERY allocations, default none; keeping the last
+// EURASIA_RECORD_KEEP of them, default all) and writes the log there when
+// Node exits.
 // Usage: node run-node.mjs <eurasia_web.wasm> <snapshot> [argument...].
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -31,7 +32,7 @@ if (logPath) process.on('exit', () => { if (controls) writeFileSync(logPath, con
 if (process.env.EURASIA_WEB_STATS) {
   process.on('exit', () => {
     const s = controls?.stats();
-    if (s) console.error(`eurasia: at exit, ${s.expats} expats live of ${s.expatNumbers} numbers; host references: ${s.references}`);
+    if (s) console.error(`eurasia: at exit, ${s.expats} expats live of ${s.expatNumbers} numbers; host references: ${s.references}, ${s.weakReferences} held weakly`);
   });
 }
 try {
@@ -46,6 +47,10 @@ try {
     files: { read: (path) => readFileSync(path), write: (path, bytes) => writeFileSync(path, bytes) },
     // With EURASIA_GC_STRESS=n, a collection after every n allocations.
     gcStress: Number(process.env.EURASIA_GC_STRESS ?? 0),
+    // With EURASIA_HOST_HELD=off, nokeep or nostrengthen, references only
+    // expats reach are never held weakly, or without one of the safeguards
+    // (the controls of EurasiaExpatCycleProbe).
+    hostHeld: process.env.EURASIA_HOST_HELD ?? 'on',
     // Arguments after the snapshot are the program's.
     args: process.argv.slice(4),
     onStart: (c) => { controls = c; },
