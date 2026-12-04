@@ -858,7 +858,7 @@ pub fn replay(
 /// The log file's magic number.
 pub const LOG_MAGIC: [u8; 4] = *b"EURL";
 /// The log format's version.
-pub const LOG_VERSION: u16 = 5;
+pub const LOG_VERSION: u16 = 6;
 
 /// Why a log could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
