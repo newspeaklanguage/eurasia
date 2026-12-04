@@ -279,6 +279,22 @@ pub trait Host {
         let _ = references;
     }
 
+    /// Output, not logged (expat lifetime design, section 5.3): after a full
+    /// clearing point, the expats that only the host holds, in groups, each
+    /// with the references (`(expats, references)`) that nothing but the
+    /// group's expats reaches. Until the next report the host may hold those
+    /// references weakly, but only while it holds the group's expats: it
+    /// must keep a group's referenced objects alive as long as it can still
+    /// enter through one of the group's expats, and hold them strongly again
+    /// before it does. Each report replaces the last; an empty one means
+    /// everything strongly (the VM sends one before `vm allInstancesOf:`,
+    /// which can reach anything). The program never observes this, so a
+    /// recording does not log it and a replay does not make it. A VM need
+    /// not report at all. The default ignores it.
+    fn host_held(&mut self, groups: &[(alloc::vec::Vec<u32>, alloc::vec::Vec<u32>)]) {
+        let _ = groups;
+    }
+
     /// Whether this host keeps checkpoints (a recording or replaying host).
     fn wants_checkpoints(&self) -> bool {
         false
