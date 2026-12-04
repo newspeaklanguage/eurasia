@@ -406,8 +406,14 @@ enum Exit {
 /// The common selectors (0 to 13: `+` to `=`) with SmallInteger fast paths.
 const SMALL_INTEGER_FAST_PATHS: usize = 14;
 
-/// The lookup cache's size, a power of two. It is direct-mapped.
-const LOOKUP_CACHE_SIZE: usize = 4096;
+/// The lookup cache's size, a power of two. It is direct-mapped, and its
+/// index hashes addresses, so which hot sends collide depends on where
+/// objects sit in the image: at 4096 entries an unrelated change to the
+/// image moved DeltaBlue and ParserCombinators by about 10%; at 8192 the
+/// conflicts are rare enough that they no longer showed. (A 2-way cache of
+/// 4096 was steady but 15% slower: the second compare costs more than the
+/// misses do.)
+const LOOKUP_CACHE_SIZE: usize = 8192;
 
 /// The lookup cache slot of a key.
 fn cache_index(class: Value, selector: Value, mixin: Value, rule: Rule) -> usize {
