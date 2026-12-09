@@ -77,6 +77,21 @@ expected=$(printf '%s\n' \
 [ "$(cat "$OUT/reclassify/output.txt")" = "$expected" ] || { echo "Unexpected output from the reclassify probe."; exit 1; }
 EURASIA_GC_STRESS=200 "$EURASIA_BIN" "$OUT/reclassify/base.eus" > "$OUT/reclassify/output-stress.txt"
 cmp "$OUT/reclassify/output.txt" "$OUT/reclassify/output-stress.txt" || { echo "GC stress changed the reclassify probe's output"; exit 1; }
+echo "== changing a class: its subclasses and its mixin's applications follow (one walk per install, vm allClasses)"
+mkdir -p "$OUT/class-change"
+# shellcheck disable=SC2086
+"$PSOUP" "$OUT/EurasiaPackager.vfuel" --entry-in-kernel "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv \
+  "$NEWSPEAK/EurasiaClassChangeProbe.ns" $REFLECTIVE "$OUT/class-change/genesis.eus" > "$OUT/class-change/package.log"
+(cd "$OUT/class-change" && "$EURASIA_BIN" genesis.eus base.eus)
+"$EURASIA_BIN" "$OUT/class-change/base.eus" | tee "$OUT/class-change/output.txt"
+expected=$(printf '%s\n' \
+  'before: old old old old 3 3 1 1001' \
+  'after: new new new new 103 103 101 1101' \
+  'new instances: 33 33 31 1031' \
+  done)
+[ "$(cat "$OUT/class-change/output.txt")" = "$expected" ] || { echo "Unexpected output from the class-change probe."; exit 1; }
+EURASIA_GC_STRESS=200 "$EURASIA_BIN" "$OUT/class-change/base.eus" > "$OUT/class-change/output-stress.txt"
+cmp "$OUT/class-change/output.txt" "$OUT/class-change/output-stress.txt" || { echo "GC stress changed the class-change probe's output"; exit 1; }
 echo "== deploying from what is running: an application writes a genesis image of itself"
 # The build and deploy design, section 4.2: platform mirrors
 # genesisImageOfApplicationKeepingSources: (the native VmGenesisImage). The
@@ -94,4 +109,4 @@ cmp "$DEPLOY/packaged-methods.txt" "$DEPLOY/deployed-methods.txt" \
 [ "$("$EURASIA_BIN" "$DEPLOY/self.base.eus")" = "running, run 1" ] \
   || { echo "the deployed image does not run afresh"; exit 1; }
 echo "deployed: $(wc -l < "$DEPLOY/deployed-methods.txt") methods, as packaged; the image runs afresh"
-echo "Reflection: the compiler runs on Eurasia and its classes run; a broken thread outlives its turn; an object is reclassified; an application deploys itself."
+echo "Reflection: the compiler runs on Eurasia and its classes run; a broken thread outlives its turn; an object is reclassified; a class's change reaches its subclasses and its mixin's applications; an application deploys itself."
