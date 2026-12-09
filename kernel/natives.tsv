@@ -188,6 +188,7 @@ VMMirror	instance	commit:	VmCommit	158
 VMMirror	instance	reclassify:as:	VmReclassify	183
 VMMirror	instance	mixinApplicationsOf:	VmMixinApplicationsOf	159
 VMMirror	instance	subclassesOf:	VmSubclassesOf	160
+VMMirror	instance	allClasses	VmAllClasses	184
 VMMirror	instance	programVersion	VmProgramVersion	161
 VMMirror	instance	checkpointNow	VmCheckpointNow	174
 VMMirror	instance	checkpointPolicy:	VmCheckpointPolicy	175
@@ -195,6 +196,7 @@ VMMirror	instance	logPosition	VmLogPosition	176
 VMMirror	instance	incarnation	VmIncarnation	177
 VMMirror	instance	lineage	VmLineage	178
 Mirrors	instance	subclassesOf:	VmSubclassesOf	160
+Mirrors	instance	allClasses	VmAllClasses	184
 Mirrors	instance	commit:	VmCommit	158
 Mirrors	instance	reclassify:as:	VmReclassify	183
 # Activations and the Simulator (M6 step 4).
