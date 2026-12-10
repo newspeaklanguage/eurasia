@@ -18,7 +18,11 @@ const FAILED = -1;
 // are staged one by one, then ffi_perform does it and answers the result's
 // tag, whose payload ffi_result_number and ffi_result_string_copy read:
 // 0 undefined, 1 null, 2 Boolean, 3 number, 4 string, 5 reference, 6 the
-// host raised (the payload describes the exception), 7 a dead reference.
+// host raised (the payload describes the exception), 7 a dead reference,
+// 8 bytes. A ByteArray crosses as a new Uint8Array with a copy of its bytes
+// (ffi_arg_bytes); operation 8 (Alien>>asByteArray) copies the bytes of an
+// ArrayBuffer, a typed array or a DataView back, and raises for anything
+// else.
 // The table only grows, as psoup's does; reclaiming it is open.
 //
 // A Newspeak closure crosses as an expat: a function that calls the VM
@@ -68,6 +72,15 @@ function hostObjects(bytesAt, decoder, encoder, link) {
     (c, a) => new c(...a),
     (o, [c]) => o instanceof c,
   ];
+  const BYTES = 8;
+  const bytesOf = (o) => {
+    if (ArrayBuffer.isView(o)) return new Uint8Array(o.buffer, o.byteOffset, o.byteLength).slice();
+    if (o instanceof ArrayBuffer
+        || (typeof SharedArrayBuffer === 'function' && o instanceof SharedArrayBuffer)) {
+      return new Uint8Array(o).slice();
+    }
+    throw new TypeError(`${Object.prototype.toString.call(o)} holds no bytes`);
+  };
   return {
     ffi_arg_undefined: () => { staged.push(undefined); },
     ffi_arg_null: () => { staged.push(null); },
@@ -76,6 +89,7 @@ function hostObjects(bytesAt, decoder, encoder, link) {
     ffi_arg_string: (ptr, len) => { staged.push(decoder.decode(bytesAt(ptr, len))); },
     ffi_arg_ref: (r) => { staged.push(refs[r]); },
     ffi_arg_expat: (id) => { staged.push(expat(id)); },
+    ffi_arg_bytes: (ptr, len) => { staged.push(bytesAt(ptr, len).slice()); },
     cb_arg_count: () => callArguments.length,
     cb_arg: (i) => answer(callArguments[i]),
     ffi_perform: (op, receiver) => {
@@ -83,6 +97,7 @@ function hostObjects(bytesAt, decoder, encoder, link) {
       staged = [];
       if (receiver >= refs.length) return 7;
       try {
+        if (op === BYTES) { string = bytesOf(refs[receiver]); return BYTES; }
         return answer(operations[op](refs[receiver], args));
       } catch (e) {
         string = encoder.encode(String(e));
