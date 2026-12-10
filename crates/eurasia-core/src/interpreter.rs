@@ -435,6 +435,9 @@ enum Exit {
     Step,
     /// After a send it made itself.
     Sent(Option<Completion>),
+    /// At a loop head where compiled code can take the frame over (a
+    /// backward jump compiled its method, or found it compiled).
+    Entry,
 }
 
 /// The common selectors (0 to 13: `+` to `=`) with SmallInteger fast paths.
@@ -5354,6 +5357,21 @@ impl Vm {
         }
     }
 
+    /// Counts a loop's backward jump, to `target`, against the top frame's
+    /// method as an activation is counted (an inlined loop's iterations
+    /// are not activations, so a method called once that loops long would
+    /// otherwise never compile). Answers whether compiled code can take the
+    /// frame over at `target`: a backward jump's target begins a block, and
+    /// compiled code is entered at any block's start, so the loop goes on
+    /// compiled from its next iteration.
+    fn back_edge(&mut self, target: usize, host: &mut dyn Host) -> bool {
+        let method = self.frames.last().expect("a frame").method;
+        self.tier_up(method, host);
+        self.may_enter_compiled()
+            && self.frames.last().expect("a frame").code == 0
+            && self.heap.compiled_entry(method, target).is_some()
+    }
+
     /// `Mixin>>selector`, for a compiled method's name in profiles.
     fn method_name(&self, method: Value) -> String {
         let text = |v: Value| {
@@ -6501,12 +6519,22 @@ impl Vm {
                 let wide = u16::from_le_bytes([b1, b2]) as usize;
                 match opcode {
                     0..=15 => match next.checked_sub((opcode & 15) as usize) {
-                        Some(target) => ip = target,
+                        Some(target) => {
+                            ip = target;
+                            if self.jit_threshold > 0 && self.back_edge(target, host) {
+                                break Exit::Entry;
+                            }
+                        }
                         None => break Exit::Step,
                     },
                     16..=31 => ip = next + (opcode & 15) as usize,
                     op::BRANCH_BACK => match next.checked_sub(wide) {
-                        Some(target) => ip = target,
+                        Some(target) => {
+                            ip = target;
+                            if self.jit_threshold > 0 && self.back_edge(target, host) {
+                                break Exit::Entry;
+                            }
+                        }
                         None => break Exit::Step,
                     },
                     op::BRANCH => ip = next + wide,
@@ -6790,7 +6818,8 @@ impl Vm {
                 }
             };
             match exit {
-                Exit::Polls => {
+                // The event loop polls, or enters the compiled code.
+                Exit::Polls | Exit::Entry => {
                     self.frames.last_mut().expect("a frame").ip = ip;
                     return Ok(Step::Continue);
                 }
@@ -6849,6 +6878,9 @@ impl Vm {
                     .checked_sub((opcode & 15) as usize)
                     .ok_or_else(|| self.invalid())?;
                 self.frames.last_mut().expect("a frame").ip = target;
+                if self.jit_threshold > 0 {
+                    self.back_edge(target, host);
+                }
                 None
             }
             16..=31 => {
@@ -7044,6 +7076,9 @@ impl Vm {
             op::BRANCH_BACK => {
                 let target = next.checked_sub(wide()).ok_or_else(|| self.invalid())?;
                 self.frames.last_mut().expect("a frame").ip = target;
+                if self.jit_threshold > 0 {
+                    self.back_edge(target, host);
+                }
                 None
             }
             op::BRANCH => {

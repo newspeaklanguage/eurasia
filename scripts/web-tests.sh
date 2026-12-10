@@ -58,6 +58,21 @@ tail -1 "$OUT/kernel-jit.txt" | grep -qx done || { echo "the kernel tests did no
 grep -q "eurasia: .* [1-9][0-9]* methods compiled" "$OUT/kernel-jit-stats.txt" \
   || { echo "no method was compiled"; cat "$OUT/kernel-jit-stats.txt"; exit 1; }
 cat "$OUT/kernel-jit-stats.txt"
+
+echo "== the kernel tests on wasm, compiled at the 100th activation or loop iteration"
+# As the sites run (newspeak's deploy-boot.js): a method is compiled when its
+# activations and its loops' backward jumps reach 100, and a loop already
+# running goes on in the compiled code from its next iteration. The outcomes
+# must still be the interpreter's.
+EURASIA_JIT=100 EURASIA_WEB_STATS=1 node web/run-node.mjs "$WASM" target/kerneltests/base.eus \
+  > "$OUT/kernel-jit100.txt" 2> "$OUT/kernel-jit100-stats.txt" || true
+grep '>>' "$OUT/kernel-jit100.txt" | sort > "$OUT/kernel-jit100-outcomes.txt"
+cmp "$OUT/kernel-native-outcomes.txt" "$OUT/kernel-jit100-outcomes.txt" \
+  || { echo "the kernel tests have different outcomes compiled at 100"; exit 1; }
+tail -1 "$OUT/kernel-jit100.txt" | grep -qx done || { echo "the kernel tests did not finish compiled at 100"; exit 1; }
+grep -q "eurasia: .* [1-9][0-9]* methods compiled" "$OUT/kernel-jit100-stats.txt" \
+  || { echo "no method was compiled at 100"; cat "$OUT/kernel-jit100-stats.txt"; exit 1; }
+cat "$OUT/kernel-jit100-stats.txt"
 if [ "${STRESS:-}" = 1 ]; then
   EURASIA_JIT=1 EURASIA_GC_STRESS=64 node web/run-node.mjs "$WASM" target/kerneltests/base.eus \
     > "$OUT/kernel-jit-stress.txt" 2>&1 || true
