@@ -815,6 +815,7 @@ impl Host for WebHost {
             HostOp::Apply => 5,
             HostOp::New => 6,
             HostOp::InstanceOf => 7,
+            HostOp::Bytes => 8,
         };
         if args.iter().any(|a| matches!(a, HostValue::Integer(_))) {
             return Err(HostError::Raised(String::from(
@@ -842,6 +843,7 @@ impl Host for WebHost {
             5 => Ok(HostValue::Ref(imports::result_number() as u32)),
             6 => Err(HostError::Raised(imports::result_string())),
             7 => Err(HostError::Dead),
+            8 => Ok(HostValue::Bytes(imports::result_bytes())),
             _ => Err(HostError::Raised(String::from(
                 "the host answered an unknown tag",
             ))),
@@ -914,6 +916,7 @@ mod imports {
         fn ffi_arg_string(ptr: *const u8, len: usize);
         fn ffi_arg_ref(r: u32);
         fn ffi_arg_expat(e: u32);
+        fn ffi_arg_bytes(ptr: *const u8, len: usize);
         fn cb_arg_count() -> u32;
         fn cb_arg(i: u32) -> i32;
         fn ffi_perform(op: i32, receiver: u32) -> i32;
@@ -940,6 +943,7 @@ mod imports {
                 HostValue::String(s) => ffi_arg_string(s.as_ptr(), s.len()),
                 HostValue::Ref(r) => ffi_arg_ref(*r),
                 HostValue::Expat(e) => ffi_arg_expat(*e),
+                HostValue::Bytes(b) => ffi_arg_bytes(b.as_ptr(), b.len()),
                 // Refused before staging (Host::host_operation).
                 HostValue::Integer(n) => ffi_arg_number(*n as f64),
             }
@@ -1007,12 +1011,18 @@ mod imports {
 
     /// The result, when it is a string (or an exception's description).
     pub fn result_string() -> String {
-        // SAFETY: the host writes exactly ffi_result_string_length() bytes,
-        // the UTF-8 of the result, into the buffer.
+        String::from_utf8(result_bytes()).unwrap_or_default()
+    }
+
+    /// The result's bytes: a string's UTF-8, or the bytes of
+    /// [`HostOp::Bytes`](eurasia_core::host::HostOp::Bytes).
+    pub fn result_bytes() -> Vec<u8> {
+        // SAFETY: the host writes exactly ffi_result_string_length() bytes
+        // into the buffer.
         unsafe {
             let mut buffer = vec![0u8; ffi_result_string_length()];
             ffi_result_string_copy(buffer.as_mut_ptr());
-            String::from_utf8(buffer).unwrap_or_default()
+            buffer
         }
     }
 
@@ -1159,6 +1169,10 @@ mod imports {
 
     pub fn result_string() -> String {
         String::from("no JavaScript host")
+    }
+
+    pub fn result_bytes() -> Vec<u8> {
+        Vec::new()
     }
 }
 

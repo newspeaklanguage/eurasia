@@ -38,6 +38,13 @@ pub enum HostValue {
     /// its index in the VM's expat table. Calling it calls
     /// [`HostCallbacks::callback`].
     Expat(u32),
+    /// Bytes, copied. To the host, a ByteArray, which arrives as a new byte
+    /// buffer (JavaScript: a `Uint8Array`); from the host, as any
+    /// operation's answer, and it arrives as a new ByteArray. The web host
+    /// answers bytes only for [`HostOp::Bytes`], since its typed arrays
+    /// are often live views; a native host may answer them for a call
+    /// whose answer is bytes by nature.
+    Bytes(alloc::vec::Vec<u8>),
 }
 
 /// Calling back into the VM from the host (design doc section 4). The host
@@ -79,6 +86,10 @@ pub enum HostOp {
     New,
     /// `receiver instanceof args[0]`.
     InstanceOf,
+    /// The bytes the receiver holds, copied, as [`HostValue::Bytes`]: for
+    /// JavaScript, those of an `ArrayBuffer`, a typed array or a
+    /// `DataView` (the range it views). Anything else raises. No arguments.
+    Bytes,
 }
 
 /// Why a host operation failed.

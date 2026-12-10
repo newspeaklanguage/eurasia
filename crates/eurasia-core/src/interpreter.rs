@@ -504,6 +504,11 @@ pub struct Vm {
     /// host dropped ([`Host::dropped_expats`], section 4) is free, nil owned
     /// by [`FREE_EXPAT`], and its number is given out again.
     expats: Vec<(Value, u32)>,
+    /// The receivers, arguments and fixed answers of host calls under way,
+    /// nested: roots while the host runs, since the interpreter has taken
+    /// them off the stack and a callback may collect (Eastasia's in-flight
+    /// roots). Empty between host calls.
+    in_flight: Vec<Value>,
     /// The free expat numbers, lowest first, rebuilt with the index.
     free_expats: BTreeSet<u32>,
     /// Whether the host was last told of host-held groups
@@ -667,6 +672,7 @@ impl Vm {
             actors: Vec::new(),
             current: 0,
             expats: Vec::new(),
+            in_flight: Vec::new(),
             expat_index: BTreeMap::new(),
             free_expats: BTreeSet::new(),
             host_held_reported: false,
@@ -1326,6 +1332,9 @@ impl Vm {
         for v in self.symbols.values_mut() {
             *v = fwd.forward(*v);
         }
+        for v in &mut self.in_flight {
+            *v = fwd.forward(*v);
+        }
         // Pinned code goes once no frame runs any of it.
         if !self.pinned_codes.is_empty() && self.frames.iter().all(|f| f.code == 0) {
             self.pinned_codes.clear();
@@ -1455,6 +1464,7 @@ impl Vm {
             roots.push(a.message_loop);
             roots.extend(a.mailbox.iter().copied());
         }
+        roots.extend(self.in_flight.iter().copied());
         roots.extend(self.symbols.values().copied());
         roots
     }
@@ -3208,7 +3218,17 @@ impl Vm {
                         }
                     }
                 }
+                // Roots while the host runs: a callback may collect, moving
+                // them; they come back forwarded.
+                let mark = self.in_flight.len();
+                self.in_flight.push(receiver);
+                self.in_flight.extend(args.iter().copied());
+                self.in_flight.extend(answer);
                 let result = host.host_operation(op, r, &host_args, self);
+                let held = self.in_flight.split_off(mark);
+                let receiver = held[0];
+                let args = held[1..1 + args.len()].to_vec();
+                let answer = answer.map(|_| held[held.len() - 1]);
                 match result {
                     Ok(v) => {
                         let v = match answer {
@@ -4456,6 +4476,9 @@ impl Vm {
         for v in self.symbols.values_mut() {
             *v = forward(*v);
         }
+        for v in &mut self.in_flight {
+            *v = forward(*v);
+        }
     }
 
     /// `vm commit:` (operation list, section 6; M6 design 4.3): validates
@@ -4723,9 +4746,10 @@ impl Vm {
     }
 
     /// `v` as it crosses to the host (operation list, section 10): nil,
-    /// Booleans, Integers within 2^53, Floats and Strings by value, Aliens
-    /// as their references, closures as new expats owned by the running
-    /// actor; anything else fails with `#wrongKind: index`.
+    /// Booleans, Integers within 2^53, Floats and Strings by value,
+    /// ByteArrays as copies of their bytes, Aliens as their references,
+    /// closures as new expats owned by the running actor; anything else
+    /// fails with `#wrongKind: index`.
     fn marshal_out(&mut self, v: Value, index: u32) -> Result<HostValue, Reason> {
         if v == self.nil() {
             return Ok(HostValue::Null);
@@ -4753,6 +4777,9 @@ impl Vm {
         }
         match self.heap.format(v) {
             Some(Format::Float) => Ok(HostValue::Number(self.heap.float(v).expect("a float"))),
+            Some(Format::Bytes) => Ok(HostValue::Bytes(
+                self.heap.bytes(v).expect("bytes").to_vec(),
+            )),
             Some(Format::String) => {
                 match core::str::from_utf8(self.heap.bytes(v).expect("bytes")) {
                     Ok(s) => Ok(HostValue::String(String::from(s))),
@@ -4790,7 +4817,7 @@ impl Vm {
 
     /// A host value as it arrives in Newspeak, allocated in `space`: `null`
     /// as nil, `undefined` and host objects as Aliens, integral numbers
-    /// within 2^53 as Integers.
+    /// within 2^53 as Integers, bytes as a new ByteArray.
     fn marshal_in(&mut self, v: HostValue, space: Space) -> Value {
         let alien = |vm: &mut Vm, r: u32| {
             let class = vm.roles.get(Role::AlienClass);
@@ -4838,6 +4865,10 @@ impl Vm {
                 alien(self, r)
             }
             HostValue::Expat(r) => alien(self, r),
+            HostValue::Bytes(b) => {
+                let class = self.roles.get(Role::ByteArrayClass);
+                self.heap.allocate(class, space, Body::Bytes(b))
+            }
         }
     }
 
