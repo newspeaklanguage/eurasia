@@ -109,4 +109,24 @@ cmp "$DEPLOY/packaged-methods.txt" "$DEPLOY/deployed-methods.txt" \
 [ "$("$EURASIA_BIN" "$DEPLOY/self.base.eus")" = "running, run 1" ] \
   || { echo "the deployed image does not run afresh"; exit 1; }
 echo "deployed: $(wc -l < "$DEPLOY/deployed-methods.txt") methods, as packaged; the image runs afresh"
+# Without sources (the IDE's deploy without mirrors): the same methods, no
+# source strings (so a smaller image), and it runs afresh. Then an image of
+# just the kernel, without sources: the program objects only this
+# application reaches die in the copy, and nil, after every program object
+# in an image, moves; the VM used to strip sources after collecting, writing
+# nil's old address, and the image writer panicked.
+"$EURASIA_BIN" "$DEPLOY/base.eus" deploy-without-sources "$DEPLOY/bare.genesis.eus" > /dev/null
+"$EURASIA_BIN" --methods "$DEPLOY/bare.genesis.eus" > "$DEPLOY/bare-methods.txt"
+cmp "$DEPLOY/packaged-methods.txt" "$DEPLOY/bare-methods.txt" \
+  || { echo "the image deployed without sources has different methods"; exit 1; }
+[ "$(wc -c < "$DEPLOY/bare.genesis.eus")" -lt "$(( $(wc -c < "$DEPLOY/self.genesis.eus") * 2 / 3 ))" ] \
+  || { echo "the image deployed without sources still holds them"; ls -l "$DEPLOY"/*.genesis.eus; exit 1; }
+(cd "$DEPLOY" && "$EURASIA_BIN" bare.genesis.eus bare.base.eus)
+[ "$("$EURASIA_BIN" "$DEPLOY/bare.base.eus")" = "running, run 1" ] \
+  || { echo "the image deployed without sources does not run afresh"; exit 1; }
+"$EURASIA_BIN" "$DEPLOY/base.eus" deploy-small-without-sources "$DEPLOY/small.genesis.eus" > "$DEPLOY/small.txt" 2>&1 \
+  || { cat "$DEPLOY/small.txt"; echo "an image of less than the running program, without sources, failed"; exit 1; }
+"$EURASIA_BIN" --methods "$DEPLOY/small.genesis.eus" > /dev/null \
+  || { echo "the image of just the kernel does not read back"; exit 1; }
+echo "deployed without sources: $(wc -c < "$DEPLOY/bare.genesis.eus") bytes against $(wc -c < "$DEPLOY/self.genesis.eus"), the same methods, runs afresh; an image of just the kernel too"
 echo "Reflection: the compiler runs on Eurasia and its classes run; a broken thread outlives its turn; an object is reclassified; a class's change reaches its subclasses and its mixin's applications; an application deploys itself."
