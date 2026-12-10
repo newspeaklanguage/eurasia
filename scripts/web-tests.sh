@@ -114,6 +114,52 @@ cat "$OUT/cbprobe/output.txt"
 grep -qx "sends in a callback with a checkpoint pending: 3000000 sends, sum 9000003" "$OUT/cbprobe/output.txt" \
   || { echo "compiled code in a callback with a checkpoint pending did not run to its end"; exit 1; }
 
+echo "== bytes in bulk between ByteArrays and the host (EurasiaByteCopyProbe)"
+# Native 185: a ByteArray crosses to the host as a new Uint8Array with a
+# copy of its bytes, and Alien>>asByteArray copies an ArrayBuffer's, a typed
+# array's or a DataView's bytes back into a new ByteArray; both copy, and
+# asByteArray fails for anything else. Before, a ByteArray could not cross
+# (#wrongKind) and reading one back took a host call per byte.
+mkdir -p "$OUT/bytesprobe"
+"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+  "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaByteCopyProbe.ns" \
+  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$OUT/bytesprobe/genesis.eus" > "$OUT/bytesprobe/package.log"
+(cd "$OUT/bytesprobe" && "$EURASIA/target/release/eurasia" genesis.eus base.eus > /dev/null)
+node web/run-node.mjs "$WASM" "$OUT/bytesprobe/base.eus" > "$OUT/bytesprobe/output.txt" 2>&1 || true
+cat "$OUT/bytesprobe/output.txt"
+grep -v '^out and back took' "$OUT/bytesprobe/output.txt" > "$OUT/bytesprobe/lines.txt"
+cat > "$OUT/bytesprobe/expected.txt" <<'EXPECTED'
+out: Uint8Array true, length 3, elements 0 255 7
+out is a copy: true
+in from a Uint8Array: 3 bytes, 0 255 7
+in is a copy: true
+in from an ArrayBuffer: 0 255 7
+in from a DataView of bytes 2 to 3: 255 7
+in from an Object fails: true
+a ByteArray answered by a callback: true 9 255 7
+3000000 bytes out and back, equal: true
+done
+EXPECTED
+cmp -s "$OUT/bytesprobe/lines.txt" "$OUT/bytesprobe/expected.txt" \
+  || { echo "bytes did not cross as they should"; diff "$OUT/bytesprobe/expected.txt" "$OUT/bytesprobe/lines.txt"; exit 1; }
+
+echo "== a host call's values across a collection in a callback (EurasiaInFlightGCProbe)"
+# The interpreter takes a host call's receiver, arguments and fixed answer
+# off the stack; while the host runs they are roots (Vm::in_flight), so a
+# callback that collects cannot leave them stale. Without that, at:put:
+# through a JavaScript setter that collects answered a stale value, 20 of 20.
+mkdir -p "$OUT/inflightprobe"
+"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+  "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaInFlightGCProbe.ns" \
+  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$OUT/inflightprobe/genesis.eus" > "$OUT/inflightprobe/package.log"
+(cd "$OUT/inflightprobe" && "$EURASIA/target/release/eurasia" genesis.eus base.eus > /dev/null)
+node web/run-node.mjs "$WASM" "$OUT/inflightprobe/base.eus" > "$OUT/inflightprobe/output.txt" 2>&1 || true
+cat "$OUT/inflightprobe/output.txt"
+grep -qx "answers across a collection in a host call: 0 of 20 stale" "$OUT/inflightprobe/output.txt" \
+  || { echo "a host call's values went stale across a collection"; exit 1; }
+
 echo "== memory exhausted, cleanly (EurasiaExpatRetentionProbe)"
 # Expats the VM never releases keep 300 Arrays of a million elements, more
 # than wasm32's arena may hold: the VM must stop with its memory exhausted
