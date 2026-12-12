@@ -53,8 +53,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 EURASIA=$(pwd)
+PACKAGER=$EURASIA/scripts/packager.sh  # the packager, built from the current sources by stage 0 (stage0/README.md)
 NEWSPEAK=${NEWSPEAK:-$EURASIA/../newspeak}
-PRIMORDIALSOUP=${PRIMORDIALSOUP:-$EURASIA/../primordialsoup}
 P=$NEWSPEAK  # the library sources (formerly primordialsoup/newspeak; PSOUP_RETIREMENT_PLAN_2026-12-11.md step 1)
 OUT=$EURASIA/target/replay
 mkdir -p "$OUT"
@@ -153,7 +153,7 @@ echo "the kernel tests (with checkpoints), the JS tests, the expat drops (from t
 
 echo "== a checkpoint restored into a new host"
 mkdir -p "$OUT/restore"
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+"$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaRestoreProbe.ns" \
   "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/restore/genesis.eus" > "$OUT/restore/package.log"
@@ -170,7 +170,7 @@ cat "$OUT/restore/restored.txt"
 echo "== a saved image"
 rm -rf "$OUT/save"
 mkdir -p "$OUT/save"
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+"$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaSaveImageProbe.ns" \
   "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/save/genesis.eus" > "$OUT/save/package.log"
@@ -183,7 +183,7 @@ expected=$(printf '%s\n' 'asked for the image to be saved' 'a second save: refus
 cat "$OUT/save/restored.txt"
 rm -rf "$OUT/clock"
 mkdir -p "$OUT/clock"
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+"$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaClockProbe.ns" \
   "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/clock/genesis.eus" > "$OUT/clock/package.log"
@@ -241,7 +241,7 @@ echo "on wasm: the same index and moment, which runs on to the recording's end; 
 echo "== stops inside a turn"
 rm -rf "$OUT/stop"
 mkdir -p "$OUT/stop"
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+"$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaStopProbe.ns" \
   "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/stop/genesis.eus" > "$OUT/stop/package.log"

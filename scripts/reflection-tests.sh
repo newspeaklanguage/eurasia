@@ -2,8 +2,8 @@
 # Copyright (c) 2026-2027, Gilad Bracha. All rights reserved. Use of this source
 # code is governed by a BSD-style license that can be found in the LICENSE file.
 # Reflection (M6, newspeak/EURASIA_M6_REFLECTION_DESIGN_2026-11-18.md): the
-# compiler probe compiles a class from source on Eurasia with psoup's
-# compiler, builds it into program objects (Method new, InstanceMixin new,
+# compiler probe compiles a class from source on Eurasia with the
+# Newspeak compiler (psoup's, as it was), builds it into program objects (Method new, InstanceMixin new,
 # ClassMixin new), applies them and runs the class; its output is checked,
 # also under GC stress. The debugger probe checks that a broken thread, made
 # by the handler of last resort as the IDE makes it, can be inspected after
@@ -13,25 +13,16 @@ set -eu
 cd "$(dirname "$0")/.."
 EURASIA=$(pwd)
 NEWSPEAK=${NEWSPEAK:-$EURASIA/../newspeak}
-PRIMORDIALSOUP=${PRIMORDIALSOUP:-$EURASIA/../primordialsoup}
-PSOUP=$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup
 P=$NEWSPEAK  # the library sources (formerly primordialsoup/newspeak; PSOUP_RETIREMENT_PLAN_2026-12-11.md step 1)
 OUT=$EURASIA/target/reflection
 mkdir -p "$OUT"
 
-echo "== building EurasiaPackager.vfuel"
-(cd "$PRIMORDIALSOUP" && "$PSOUP" ./out/snapshots/WebCompiler.vfuel \
-  ./newspeak/*.ns \
-  ./newspeak/platform/PrimordialSoup/*.ns \
-  "$NEWSPEAK/Newspeak2V5BytecodeCompilation.ns" \
-  "$NEWSPEAK/EurasiaPackager.ns" \
-  PrimordialSoup/RuntimeWithMirrors EurasiaPackager "$OUT/EurasiaPackager.vfuel" > "$OUT/build.log" 2>&1) \
-  || { echo "building the packager failed; see $OUT/build.log"; exit 1; }
+PACKAGER=$EURASIA/scripts/packager.sh  # the packager, built from the current sources by stage 0 (stage0/README.md)
 
 echo "== the compiler probe"
 MODULES="$P/Kernel.ns $P/platform/PrimordialSoup/Collections.ns $NEWSPEAK/platform/Eurasia/Actors.ns $NEWSPEAK/platform/Eurasia/Runtime.ns $P/NewspeakASTs.ns $P/NewspeakPredictiveParsing.ns $P/IntermediatesForPrimordialSoup.ns $P/NewspeakCompilation.ns $P/NewspeakBytecodeCompilation.ns $NEWSPEAK/Newspeak2V5BytecodeCompilation.ns"
 # shellcheck disable=SC2086
-"$PSOUP" "$OUT/EurasiaPackager.vfuel" --entry-in-kernel "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv \
+"$PACKAGER" --entry-in-kernel "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv \
   "$NEWSPEAK/EurasiaCompilerProbe.ns" $MODULES "$OUT/genesis.eus" > "$OUT/package.log"
 cargo build -q --release -p eurasia-native
 EURASIA_BIN=$EURASIA/target/release/eurasia
@@ -45,7 +36,7 @@ echo "== the debugger probe: a broken thread outlives its turn"
 REFLECTIVE="$P/Kernel.ns $P/platform/PrimordialSoup/Collections.ns $NEWSPEAK/platform/Eurasia/Actors.ns $NEWSPEAK/platform/Eurasia/Runtime.ns $NEWSPEAK/platform/Eurasia/Mirrors.ns $NEWSPEAK/platform/Eurasia/RuntimeWithMirrors.ns $P/NewspeakASTs.ns $P/NewspeakPredictiveParsing.ns $P/IntermediatesForPrimordialSoup.ns $P/NewspeakCompilation.ns $P/NewspeakBytecodeCompilation.ns $NEWSPEAK/Newspeak2V5BytecodeCompilation.ns $P/MetadataParsing.ns"
 mkdir -p "$OUT/debugger"
 # shellcheck disable=SC2086
-"$PSOUP" "$OUT/EurasiaPackager.vfuel" --entry-in-kernel "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv \
+"$PACKAGER" --entry-in-kernel "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv \
   "$NEWSPEAK/EurasiaDebuggerProbe.ns" $REFLECTIVE "$OUT/debugger/genesis.eus" > "$OUT/debugger/package.log"
 (cd "$OUT/debugger" && "$EURASIA_BIN" genesis.eus base.eus)
 "$EURASIA_BIN" "$OUT/debugger/base.eus" | tee "$OUT/debugger/output.txt"
@@ -60,7 +51,7 @@ cmp "$OUT/debugger/output.txt" "$OUT/debugger/output-stress.txt" || { echo "GC s
 echo "== reclassifying an object (vm reclassify:as:, changeObjectClass)"
 mkdir -p "$OUT/reclassify"
 # shellcheck disable=SC2086
-"$PSOUP" "$OUT/EurasiaPackager.vfuel" --entry-in-kernel "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv \
+"$PACKAGER" --entry-in-kernel "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv \
   "$NEWSPEAK/EurasiaReclassifyProbe.ns" $REFLECTIVE "$OUT/reclassify/genesis.eus" > "$OUT/reclassify/package.log"
 (cd "$OUT/reclassify" && "$EURASIA_BIN" genesis.eus base.eus)
 "$EURASIA_BIN" "$OUT/reclassify/base.eus" | tee "$OUT/reclassify/output.txt"
@@ -80,7 +71,7 @@ cmp "$OUT/reclassify/output.txt" "$OUT/reclassify/output-stress.txt" || { echo "
 echo "== changing a class: its subclasses and its mixin's applications follow (one walk per install, vm allClasses)"
 mkdir -p "$OUT/class-change"
 # shellcheck disable=SC2086
-"$PSOUP" "$OUT/EurasiaPackager.vfuel" --entry-in-kernel "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv \
+"$PACKAGER" --entry-in-kernel "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv \
   "$NEWSPEAK/EurasiaClassChangeProbe.ns" $REFLECTIVE "$OUT/class-change/genesis.eus" > "$OUT/class-change/package.log"
 (cd "$OUT/class-change" && "$EURASIA_BIN" genesis.eus base.eus)
 "$EURASIA_BIN" "$OUT/class-change/base.eus" | tee "$OUT/class-change/output.txt"

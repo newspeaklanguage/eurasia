@@ -1,30 +1,22 @@
 #!/bin/sh
 # Copyright (c) 2026-2027, Gilad Bracha. All rights reserved. Use of this source
 # code is governed by a BSD-style license that can be found in the LICENSE file.
-# M1b end to end: compile EurasiaFirstLight.ns with the V5 compiler on psoup,
-# package it with EurasiaPackager, run the image on Eurasia, and check the
-# output. Needs the newspeak and primordialsoup checkouts beside this one
-# (override with NEWSPEAK and PRIMORDIALSOUP) and a built psoup with
-# WebCompiler.vfuel. Outputs go to target/first-light/.
+# M1b end to end: compile EurasiaFirstLight.ns with the V5 compiler and
+# package it with EurasiaPackager (on stage 0, scripts/packager.sh; it was
+# psoup), run the image on Eurasia, and check the output. Needs the newspeak
+# checkout beside this one (override with NEWSPEAK) and Node. Outputs go to
+# target/first-light/.
 set -eu
 cd "$(dirname "$0")/.."
 EURASIA=$(pwd)
 NEWSPEAK=${NEWSPEAK:-$EURASIA/../newspeak}
-PRIMORDIALSOUP=${PRIMORDIALSOUP:-$EURASIA/../primordialsoup}
 OUT=$EURASIA/target/first-light
 mkdir -p "$OUT"
 
-echo "== building EurasiaPackager.vfuel"
-(cd "$PRIMORDIALSOUP" && ./out/ReleaseX64/primordialsoup ./out/snapshots/WebCompiler.vfuel \
-  ./newspeak/*.ns \
-  ./newspeak/platform/PrimordialSoup/*.ns \
-  "$NEWSPEAK/Newspeak2V5BytecodeCompilation.ns" \
-  "$NEWSPEAK/EurasiaPackager.ns" \
-  PrimordialSoup/RuntimeWithMirrors EurasiaPackager "$OUT/EurasiaPackager.vfuel" > "$OUT/build.log" 2>&1) \
-  || { echo "building the packager failed; see $OUT/build.log"; exit 1; }
+PACKAGER=$EURASIA/scripts/packager.sh  # the packager, built from the current sources by stage 0 (stage0/README.md)
 
 echo "== packaging EurasiaFirstLight.ns"
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" "$OUT/EurasiaPackager.vfuel" \
+"$PACKAGER" \
   "$NEWSPEAK/EurasiaFirstLight.ns" Main "$OUT/first-light.eus"
 
 echo "== running on Eurasia"

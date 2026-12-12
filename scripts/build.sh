@@ -9,8 +9,8 @@
 #
 #   scripts/build.sh [NAME ...]     (only the named applications)
 #
-# Until stage 0 (design section 3.3), EurasiaBuild's own image is made by
-# scripts/tool-image.py, which needs psoup.
+# EurasiaBuild's own image is made by scripts/tool-image.py, with the packager
+# built by stage 0 (design section 3.3; stage0/README.md).
 set -eu
 cd "$(dirname "$0")/.."
 EURASIA=$(pwd)

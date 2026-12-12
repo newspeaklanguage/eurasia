@@ -16,6 +16,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 EURASIA=$(pwd)
+PACKAGER=$EURASIA/scripts/packager.sh  # the packager, built from the current sources by stage 0 (stage0/README.md)
 OUT=$EURASIA/target/web
 mkdir -p "$OUT"
 
@@ -86,10 +87,9 @@ grep -q "eurasia: [1-9][0-9]* timer waits" "$OUT/kernel-wasm-stats.txt" \
 
 echo "== compiled code across collections (EurasiaCompiledGCProbe)"
 NEWSPEAK=${NEWSPEAK:-$EURASIA/../newspeak}
-PRIMORDIALSOUP=${PRIMORDIALSOUP:-$EURASIA/../primordialsoup}
 P=$NEWSPEAK  # the library sources (formerly primordialsoup/newspeak; PSOUP_RETIREMENT_PLAN_2026-12-11.md step 1)
 mkdir -p "$OUT/gcprobe"
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+"$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaCompiledGCProbe.ns" \
   "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/gcprobe/genesis.eus" > "$OUT/gcprobe/package.log"
@@ -104,7 +104,7 @@ echo "== compiled code in a callback with a checkpoint pending (EurasiaCallbackS
 # timer's callback asks for a checkpoint and makes three million sends,
 # compiled; it must run to its end.
 mkdir -p "$OUT/cbprobe"
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+"$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaCallbackSafepointProbe.ns" \
   "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/cbprobe/genesis.eus" > "$OUT/cbprobe/package.log"
@@ -121,7 +121,7 @@ echo "== bytes in bulk between ByteArrays and the host (EurasiaByteCopyProbe)"
 # asByteArray fails for anything else. Before, a ByteArray could not cross
 # (#wrongKind) and reading one back took a host call per byte.
 mkdir -p "$OUT/bytesprobe"
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+"$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaByteCopyProbe.ns" \
   "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/bytesprobe/genesis.eus" > "$OUT/bytesprobe/package.log"
@@ -150,7 +150,7 @@ echo "== a host call's values across a collection in a callback (EurasiaInFlight
 # callback that collects cannot leave them stale. Without that, at:put:
 # through a JavaScript setter that collects answered a stale value, 20 of 20.
 mkdir -p "$OUT/inflightprobe"
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+"$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaInFlightGCProbe.ns" \
   "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/inflightprobe/genesis.eus" > "$OUT/inflightprobe/package.log"
@@ -166,7 +166,7 @@ echo "== memory exhausted, cleanly (EurasiaExpatRetentionProbe)"
 # (VmError::OutOfMemory), not panic with a capacity overflow, as it did
 # while an IDE re-rendered a document (2026-12-02).
 mkdir -p "$OUT/oomprobe"
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+"$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaExpatRetentionProbe.ns" \
   "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/oomprobe/genesis.eus" > "$OUT/oomprobe/package.log"
@@ -184,7 +184,7 @@ echo "== host objects released (EurasiaHostReleaseProbe)"
 # (and a few of the platform's) stay live, and the kept and the new ones,
 # in freed slots, answer as they should. Without releases, all stay live.
 mkdir -p "$OUT/releaseprobe"
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+"$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaHostReleaseProbe.ns" \
   "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/releaseprobe/genesis.eus" > "$OUT/releaseprobe/package.log"
@@ -205,7 +205,7 @@ echo "== released expats let go (EurasiaExpatReleaseProbe)"
 # closure was released is collected, and the other stays, its closure still
 # callable. Without the release, both stay.
 mkdir -p "$OUT/expatprobe"
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+"$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaExpatReleaseProbe.ns" \
   "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/expatprobe/genesis.eus" > "$OUT/expatprobe/package.log"
@@ -222,7 +222,7 @@ echo "== dropped expats let go (EurasiaExpatDropProbe)"
 # the last one's object stays, and a second 1000 take the freed numbers. The
 # control, without a JavaScript collection (nogc), keeps all of them.
 mkdir -p "$OUT/dropprobe"
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+"$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaExpatDropProbe.ns" \
   "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/dropprobe/genesis.eus" > "$OUT/dropprobe/package.log"
@@ -248,7 +248,7 @@ echo "== cycles through the host are collected (EurasiaExpatCycleProbe)"
 # red: never weakly (off) keeps all 1000, and without the wrappers keeping
 # (nokeep) or entry strengthening (nostrengthen) the stored Alien is dead.
 mkdir -p "$OUT/cycleprobe"
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+"$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaExpatCycleProbe.ns" \
   "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/cycleprobe/genesis.eus" > "$OUT/cycleprobe/package.log"
@@ -281,7 +281,7 @@ echo "== the JS FFI and callbacks: JSTesting and EurasiaHostTesting on wasm"
 JSMODULES="$P/Kernel.ns $P/platform/PrimordialSoup/Collections.ns $NEWSPEAK/platform/Eurasia/Actors.ns $NEWSPEAK/platform/Eurasia/Runtime.ns $EURASIA/kernel/tests/Minitest.ns $P/JSTesting.ns $NEWSPEAK/EurasiaHostTesting.ns"
 mkdir -p "$OUT/js"
 # shellcheck disable=SC2086
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
+"$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaKernelTestRunner.ns" \
   $JSMODULES "$OUT/js/genesis.eus" > "$OUT/js/package.log"
 (cd "$OUT/js" && "$EURASIA/target/release/eurasia" genesis.eus base.eus)
@@ -301,7 +301,7 @@ echo "== CounterApp: packaged with Hopscotch, genesis on the command line"
 COUNTERMODULES="$P/Kernel.ns $P/platform/PrimordialSoup/Collections.ns $NEWSPEAK/platform/Eurasia/Actors.ns $NEWSPEAK/platform/Eurasia/Runtime.ns $NEWSPEAK/Ducts.ns $NEWSPEAK/GraphicsForHTML5.ns $NEWSPEAK/FontsForHTML5.ns $NEWSPEAK/TextModule.ns $NEWSPEAK/HopscotchForHTML5.ns $NEWSPEAK/VoiceController.ns $NEWSPEAK/AIAccess.ns $P/JSON.ns $NEWSPEAK/EmmanuelHTMLPresenters.ns $NEWSPEAK/AmpleforthEditor.ns $NEWSPEAK/platform/Eurasia/WebRuntime.ns $NEWSPEAK/CounterUI.ns"
 mkdir -p "$OUT/counter"
 # shellcheck disable=SC2086
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel \
+"$PACKAGER" \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaCounterApp.ns" \
   $COUNTERMODULES "$OUT/counter/genesis.eus" > "$OUT/counter/package.log"
 (cd "$OUT/counter" && "$EURASIA/target/release/eurasia" genesis.eus base.eus)
@@ -309,6 +309,6 @@ ls -l "$OUT/counter/base.eus"
 cp "$NEWSPEAK"/*.png "$OUT/"
 
 cp web/index.html web/eurasia.mjs "$WASM" target/genesis/base.eus "$OUT/"
-# psoup's page helpers (safeDownloadBlob), canonical in primordialsoup.
+# The page helpers (safeDownloadBlob): web/custom-post.js.
 cp "$EURASIA/web/custom-post.js" "$OUT/"
 echo "Web host: wasm32 output matches native. For a browser, serve $OUT and open index.html (?snapshot=counter/base.eus for CounterApp)."

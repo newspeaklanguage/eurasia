@@ -48,7 +48,7 @@ python3 "$NEWSPEAK/tool/mirror-croquet-glue.py" --check --emit "$WEB/croquet-glu
   echo "WARNING: DeploymentManager.ns's copy of the Croquet glue is stale (newspeak/tool/mirror-croquet-glue.py)"
 cp "$NEWSPEAK/out/croquet.min.js" web/croquet.html web/croquet-boot.js "$WEB/"
 cp web/ide.html web/viewer.html web/app.html web/timeline.html web/eurasia.mjs web/images.mjs web/replay.mjs web/replay-worker.mjs web/timeline.mjs target/wasm32-unknown-unknown/release/eurasia_web.wasm "$WEB/"
-# psoup's page helpers (safeDownloadBlob), canonical in primordialsoup.
+# The page helpers (safeDownloadBlob): web/custom-post.js.
 cp "$EURASIA/web/custom-post.js" "$WEB/"
 # The boot the viewer page uses, canonical in newspeak.
 cp "$NEWSPEAK/deploy-boot.js" "$WEB/"

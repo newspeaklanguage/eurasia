@@ -4,31 +4,23 @@
 # Genesis (EURASIA_GENESIS_KERNEL_PLAN_2026-11-17.md): package the kernel fork
 # with the natives table and the smoke-test application, run the genesis
 # image on Eurasia to produce the base image, then run the base image.
-# Needs the newspeak and primordialsoup checkouts beside this one (override
-# with NEWSPEAK and PRIMORDIALSOUP) and a built psoup with WebCompiler.vfuel.
+# Needs the newspeak checkout beside this one (override with NEWSPEAK) and
+# Node: the packager runs on stage 0 (scripts/packager.sh).
 # Outputs go to target/genesis/.
 set -eu
 cd "$(dirname "$0")/.."
 EURASIA=$(pwd)
 NEWSPEAK=${NEWSPEAK:-$EURASIA/../newspeak}
-PRIMORDIALSOUP=${PRIMORDIALSOUP:-$EURASIA/../primordialsoup}
 OUT=$EURASIA/target/genesis
 mkdir -p "$OUT"
 # The application's modules: psoup's public kernel, collections and actors,
 # and the platform over them.
 MODULES="$NEWSPEAK/Kernel.ns $NEWSPEAK/platform/PrimordialSoup/Collections.ns $NEWSPEAK/platform/Eurasia/Actors.ns $NEWSPEAK/platform/Eurasia/Runtime.ns $NEWSPEAK/EurasiaValueProbe.ns $NEWSPEAK/EurasiaSpawnProbe.ns"
 
-echo "== building EurasiaPackager.vfuel"
-(cd "$PRIMORDIALSOUP" && ./out/ReleaseX64/primordialsoup ./out/snapshots/WebCompiler.vfuel \
-  ./newspeak/*.ns \
-  ./newspeak/platform/PrimordialSoup/*.ns \
-  "$NEWSPEAK/Newspeak2V5BytecodeCompilation.ns" \
-  "$NEWSPEAK/EurasiaPackager.ns" \
-  PrimordialSoup/RuntimeWithMirrors EurasiaPackager "$OUT/EurasiaPackager.vfuel" > "$OUT/build.log" 2>&1) \
-  || { echo "building the packager failed; see $OUT/build.log"; exit 1; }
+PACKAGER=$EURASIA/scripts/packager.sh  # the packager, built from the current sources by stage 0 (stage0/README.md)
 
 echo "== packaging the genesis image"
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" "$OUT/EurasiaPackager.vfuel" --entry-in-kernel \
+"$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" "$EURASIA/kernel/natives.tsv" \
   "$NEWSPEAK/EurasiaKernelSmokeTest.ns" $MODULES "$OUT/genesis.eus"
 
@@ -65,7 +57,7 @@ cat "$OUT/unhandled.txt"
 grep -q "failDeeper" "$OUT/unhandled.txt" || { echo "the trace lacks failDeeper"; exit 1; }
 echo "== reproducibility: building again must give byte-identical images"
 mkdir -p "$OUT/again"
-"$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" "$OUT/EurasiaPackager.vfuel" --entry-in-kernel \
+"$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" "$EURASIA/kernel/natives.tsv" \
   "$NEWSPEAK/EurasiaKernelSmokeTest.ns" $MODULES "$OUT/again/genesis.eus" > /dev/null
 # A different output path: a snapshot saves only what the roles reach, so

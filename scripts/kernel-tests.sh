@@ -20,26 +20,17 @@ set -eu
 cd "$(dirname "$0")/.."
 EURASIA=$(pwd)
 NEWSPEAK=${NEWSPEAK:-$EURASIA/../newspeak}
-PRIMORDIALSOUP=${PRIMORDIALSOUP:-$EURASIA/../primordialsoup}
-PSOUP=$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup
 OUT=$EURASIA/target/kerneltests
 mkdir -p "$OUT"
 MODULES="$NEWSPEAK/Kernel.ns $NEWSPEAK/platform/PrimordialSoup/Collections.ns $NEWSPEAK/platform/Eurasia/Actors.ns $NEWSPEAK/platform/Eurasia/Runtime.ns $EURASIA/kernel/tests/Minitest.ns $NEWSPEAK/KernelTests.ns $EURASIA/kernel/tests/AccessModifierTesting.ns $NEWSPEAK/KernelWeakTests.ns $NEWSPEAK/ActorsTesting.ns $NEWSPEAK/TestActor.ns $NEWSPEAK/platform/Eurasia/Mirrors.ns $NEWSPEAK/platform/Eurasia/RuntimeWithMirrors.ns $NEWSPEAK/NewspeakASTs.ns $NEWSPEAK/NewspeakPredictiveParsing.ns $NEWSPEAK/IntermediatesForPrimordialSoup.ns $NEWSPEAK/NewspeakCompilation.ns $NEWSPEAK/NewspeakBytecodeCompilation.ns $NEWSPEAK/Newspeak2V5BytecodeCompilation.ns $NEWSPEAK/MetadataParsing.ns $NEWSPEAK/MirrorTesting.ns $EURASIA/kernel/tests/MirrorTestingModel.ns $EURASIA/kernel/tests/MirrorBuilderTesting.ns $EURASIA/kernel/tests/ActivationMirrorTesting.ns"
 
-echo "== building EurasiaPackager.vfuel"
-(cd "$PRIMORDIALSOUP" && "$PSOUP" ./out/snapshots/WebCompiler.vfuel \
-  ./newspeak/*.ns \
-  ./newspeak/platform/PrimordialSoup/*.ns \
-  "$NEWSPEAK/Newspeak2V5BytecodeCompilation.ns" \
-  "$NEWSPEAK/EurasiaPackager.ns" \
-  PrimordialSoup/RuntimeWithMirrors EurasiaPackager "$OUT/EurasiaPackager.vfuel" > "$OUT/build.log" 2>&1) \
-  || { echo "building the packager failed; see $OUT/build.log"; exit 1; }
+PACKAGER=$EURASIA/scripts/packager.sh  # the packager, built from the current sources by stage 0 (stage0/README.md)
 # psoup's outcomes, as recorded (comment lines start with #).
 grep -v '^#' "$EURASIA/kernel/tests/psoup-outcomes.txt" > "$OUT/psoup.txt"
 
 echo "== Eurasia: packaging, genesis, then the tests"
 # shellcheck disable=SC2086
-"$PSOUP" "$OUT/EurasiaPackager.vfuel" --entry-in-kernel "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" "$EURASIA/kernel/natives.tsv" \
+"$PACKAGER" --entry-in-kernel "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" "$EURASIA/kernel/natives.tsv" \
   "$NEWSPEAK/EurasiaKernelTestRunner.ns" $MODULES "$OUT/genesis.eus"
 cargo build -q --release -p eurasia-native
 EURASIA_BIN=$EURASIA/target/release/eurasia
