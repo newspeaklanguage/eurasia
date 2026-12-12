@@ -17,6 +17,13 @@ answering each by name, and builds Eurasia's base platform with mirrors
 natives (kernel/natives.tsv, by class and selector), which run-node.mjs serves
 from this machine's files.
 
+  scripts/tool-image.py --inputs TOOL.ns [MODULE.ns ...]
+  scripts/tool-image.py --stale IMAGE VM TOOL.ns [MODULE.ns ...]
+
+The first prints the files such an image is made from, one per line; the
+second exits 0 when IMAGE is missing or not newer than all of them and VM
+(newspeak's tool/eurasia-tool.sh rebuilds then), 1 when it is current.
+
   scripts/tool-image.py --packager ARGS...
 
 runs the packager (newspeak/platform/Eurasia/EurasiaPackager.ns, as it is
@@ -154,6 +161,25 @@ def run_packager(args, **kw):
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "--packager":
         sys.exit(run_packager(sys.argv[2:]).returncode)
+    if len(sys.argv) > 2 and sys.argv[1] in ("--inputs", "--stale"):
+        # What an image of TOOL with MODULEs is made from. --inputs prints them;
+        # --stale IMAGE VM exits 0 when IMAGE is missing or not newer than all of
+        # them and the VM (nanosecond times: a tie counts as stale), 1 otherwise.
+        stale = sys.argv[1] == "--stale"
+        rest = sys.argv[2:]
+        if stale:
+            image, vm, *rest = [os.path.abspath(a) for a in rest]
+        tool_path, *module_paths = [os.path.abspath(a) for a in rest]
+        inputs = [tool_path, *module_paths, *[p for _, p in PLATFORM], KERNEL, NATIVES, PACKAGER,
+                  os.path.abspath(__file__),
+                  *[os.path.join(STAGE0, f) for f in ("packager.eus", "eurasia_web.wasm", "eurasia.mjs", "run-node.mjs")]]
+        if not stale:
+            print("\n".join(inputs))
+            sys.exit(0)
+        if not os.path.exists(image) or not os.path.exists(vm):
+            sys.exit(0)
+        made = os.stat(image).st_mtime_ns
+        sys.exit(0 if any(os.stat(f).st_mtime_ns >= made for f in [*inputs, vm]) else 1)
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     tool_path, *module_paths, out = [os.path.abspath(a) for a in sys.argv[1:]]
