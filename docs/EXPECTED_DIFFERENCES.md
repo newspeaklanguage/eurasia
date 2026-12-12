@@ -9,9 +9,10 @@ else is a bug.
 
 `scripts/kernel-tests.sh` runs psoup's `KernelTests`, `AccessModifierTesting`,
 `KernelWeakTests`, `ActorsTesting`, `MirrorTesting`, `MirrorBuilderTesting` and
-`ActivationMirrorTesting` on both VMs, asynchronously as psoup's
-`TestRunner` does, and compares each test's outcome
-(success, failure or error). A test whose outcome may differ is listed here
+`ActivationMirrorTesting` on Eurasia, asynchronously as psoup's
+`TestRunner` does, and compares each test's outcome with psoup's, as
+recorded in `kernel/tests/psoup-outcomes.txt` from psoup's last runs
+(2026-12-12): success, failure or error. A test whose outcome may differ is listed here
 as a line `- `Context>>selector`: reason`; the script fails on any other
 difference, and also reports listed tests that agree again.
 

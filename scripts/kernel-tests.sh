@@ -2,10 +2,16 @@
 # Copyright (c) 2026-2027, Gilad Bracha. All rights reserved. Use of this source
 # code is governed by a BSD-style license that can be found in the LICENSE file.
 # Differential kernel tests (implementation plan section 5, item 3): run
-# psoup's kernel, weak, access-modifier, actor and mirror test suites on psoup with Minitest (EurasiaKernelTestReference) and
-# on Eurasia from a genesis image (EurasiaKernelTestRunner), then compare the
-# outcome of every test. A test whose outcome differs must be listed, with
-# the reason, in docs/EXPECTED_DIFFERENCES.md; any other difference fails.
+# psoup's kernel, weak, access-modifier, actor and mirror test suites on
+# Eurasia from a genesis image (EurasiaKernelTestRunner), then compare the
+# outcome of every test with psoup's. psoup's outcomes are recorded in
+# kernel/tests/psoup-outcomes.txt (lines `Context>>selector outcome`), from
+# its last runs before it was retired: EurasiaKernelTestReference on psoup,
+# 2026-12-12 (primordialsoup b0ae5b9, newspeak 34529fe4, eurasia e35891e;
+# the same 620 outcomes in four runs; newspeak's
+# PSOUP_RETIREMENT_PLAN_2026-12-11.md, step 2). A test whose outcome
+# differs must be listed, with the reason, in docs/EXPECTED_DIFFERENCES.md;
+# any other difference fails.
 # Needs what scripts/genesis.sh needs. Outputs go to target/kerneltests/.
 # With GC_STRESS=n, Eurasia collects at the first safepoint after every n
 # allocations (implementation plan M3's stress test; GC_STRESS=64 takes a
@@ -20,7 +26,7 @@ OUT=$EURASIA/target/kerneltests
 mkdir -p "$OUT"
 MODULES="$NEWSPEAK/Kernel.ns $NEWSPEAK/platform/PrimordialSoup/Collections.ns $NEWSPEAK/platform/Eurasia/Actors.ns $NEWSPEAK/platform/Eurasia/Runtime.ns $EURASIA/kernel/tests/Minitest.ns $NEWSPEAK/KernelTests.ns $EURASIA/kernel/tests/AccessModifierTesting.ns $NEWSPEAK/KernelWeakTests.ns $NEWSPEAK/ActorsTesting.ns $NEWSPEAK/TestActor.ns $NEWSPEAK/platform/Eurasia/Mirrors.ns $NEWSPEAK/platform/Eurasia/RuntimeWithMirrors.ns $NEWSPEAK/NewspeakASTs.ns $NEWSPEAK/NewspeakPredictiveParsing.ns $NEWSPEAK/IntermediatesForPrimordialSoup.ns $NEWSPEAK/NewspeakCompilation.ns $NEWSPEAK/NewspeakBytecodeCompilation.ns $NEWSPEAK/Newspeak2V5BytecodeCompilation.ns $NEWSPEAK/MetadataParsing.ns $NEWSPEAK/MirrorTesting.ns $EURASIA/kernel/tests/MirrorTestingModel.ns $EURASIA/kernel/tests/MirrorBuilderTesting.ns $EURASIA/kernel/tests/ActivationMirrorTesting.ns"
 
-echo "== building EurasiaPackager.vfuel and EurasiaKernelTestReference.vfuel"
+echo "== building EurasiaPackager.vfuel"
 (cd "$PRIMORDIALSOUP" && "$PSOUP" ./out/snapshots/WebCompiler.vfuel \
   ./newspeak/*.ns \
   ./newspeak/platform/PrimordialSoup/*.ns \
@@ -28,14 +34,8 @@ echo "== building EurasiaPackager.vfuel and EurasiaKernelTestReference.vfuel"
   "$NEWSPEAK/EurasiaPackager.ns" \
   PrimordialSoup/RuntimeWithMirrors EurasiaPackager "$OUT/EurasiaPackager.vfuel" > "$OUT/build.log" 2>&1) \
   || { echo "building the packager failed; see $OUT/build.log"; exit 1; }
-(cd "$PRIMORDIALSOUP" && "$PSOUP" ./out/snapshots/WebCompiler.vfuel \
-  ./newspeak/*.ns ./newspeak/platform/PrimordialSoup/*.ns "$NEWSPEAK/EurasiaKernelTestReference.ns" \
-  PrimordialSoup/RuntimeWithMirrors EurasiaKernelTestReference "$OUT/Reference.vfuel" > "$OUT/build-reference.log" 2>&1) \
-  || { echo "building the reference failed; see $OUT/build-reference.log"; exit 1; }
-
-echo "== psoup"
-"$PSOUP" "$OUT/Reference.vfuel" > "$OUT/psoup-raw.txt" 2>&1 || true
-grep '>>' "$OUT/psoup-raw.txt" | sort > "$OUT/psoup.txt" || true
+# psoup's outcomes, as recorded (comment lines start with #).
+grep -v '^#' "$EURASIA/kernel/tests/psoup-outcomes.txt" > "$OUT/psoup.txt"
 
 echo "== Eurasia: packaging, genesis, then the tests"
 # shellcheck disable=SC2086
@@ -49,7 +49,7 @@ grep '>>' "$OUT/eurasia-raw.txt" | sort > "$OUT/eurasia.txt" || true
 
 echo "== comparing outcomes"
 outcomes() { awk '{ print $1, $2 }' "$1"; }
-outcomes "$OUT/psoup.txt" > "$OUT/psoup-outcomes.txt"
+cp "$OUT/psoup.txt" "$OUT/psoup-outcomes.txt"
 outcomes "$OUT/eurasia.txt" > "$OUT/eurasia-outcomes.txt"
 echo "psoup:   $(wc -l < "$OUT/psoup-outcomes.txt") tests, $(grep -c ' success$' "$OUT/psoup-outcomes.txt" || true) successes"
 echo "Eurasia: $(wc -l < "$OUT/eurasia-outcomes.txt") tests, $(grep -c ' success$' "$OUT/eurasia-outcomes.txt" || true) successes"
