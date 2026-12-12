@@ -31,7 +31,7 @@
 # Every file it copies is tracked in a repository: the libraries are web/libs;
 # the images are the viewer's image resources (target/build/viewer.images.txt,
 # written by the build), each of which must be a tracked newspeak/<name>.png;
-# custom-post.js is primordialsoup's, deploy-boot.js newspeak's. Nothing is read from newspeak/out/.
+# custom-post.js is eurasia's (web/; once primordialsoup's), deploy-boot.js newspeak's. Nothing is read from newspeak/out/.
 #
 # See BUILDING.md for what the build needs.
 set -eu
@@ -66,7 +66,7 @@ mkdir -p "$OUTDIR/viewer"
 cp target/build/viewer/base.eus "$OUTDIR/viewer/"
 cp web/eurasia.mjs web/images.mjs target/wasm32-unknown-unknown/release/eurasia_web.wasm "$OUTDIR/"
 cp web/viewer.html "$OUTDIR/eurasia-viewer.html"
-cp "$PRIMORDIALSOUP/meta/custom-post.js" "$OUTDIR/"
+cp "$EURASIA/web/custom-post.js" "$OUTDIR/"
 cp "$NEWSPEAK/deploy-boot.js" "$OUTDIR/"
 # Everything in web/libs but its README, which must not land on (or replace)
 # a README of the target's own.

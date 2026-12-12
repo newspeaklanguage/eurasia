@@ -72,7 +72,7 @@ the build stamp (BuildInfo). `eurasia --methods IMAGE` and
 | `viewer/base.eus` | the document viewer (AmpleforthViewer) |
 | `eurasia-viewer.html` | its page: `eurasia-viewer.html?docName=<document>` shows `<document>.zip` from the same server |
 | `deploy-boot.js` | the boot of every document page, and of `eurasia-viewer.html`, from newspeak |
-| `custom-post.js` | page helpers (`safeDownloadBlob`), from primordialsoup |
+| `custom-post.js` | page helpers (`safeDownloadBlob`), `web/custom-post.js` (once primordialsoup's) |
 | `CodeMirror/`, `jszip.min.js`, `vendor/` | the libraries, from `web/libs` (versions and licences in its README) |
 | `*.png` | the images the viewer loads, from the newspeak checkout |
 

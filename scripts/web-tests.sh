@@ -87,7 +87,7 @@ grep -q "eurasia: [1-9][0-9]* timer waits" "$OUT/kernel-wasm-stats.txt" \
 echo "== compiled code across collections (EurasiaCompiledGCProbe)"
 NEWSPEAK=${NEWSPEAK:-$EURASIA/../newspeak}
 PRIMORDIALSOUP=${PRIMORDIALSOUP:-$EURASIA/../primordialsoup}
-P=$PRIMORDIALSOUP/newspeak
+P=$NEWSPEAK  # the library sources (formerly primordialsoup/newspeak; PSOUP_RETIREMENT_PLAN_2026-12-11.md step 1)
 mkdir -p "$OUT/gcprobe"
 "$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaCompiledGCProbe.ns" \
@@ -278,7 +278,7 @@ echo "== the JS FFI and callbacks: JSTesting and EurasiaHostTesting on wasm"
 # they are not in the differential kernel tests: the kernel test runner is
 # packaged with JSTesting and EurasiaHostTesting (callbacks), and every JS test must succeed on wasm except
 # those docs/EXPECTED_DIFFERENCES.md lists under "JS tests on wasm".
-JSMODULES="$P/Kernel.ns $P/platform/PrimordialSoup/Collections.ns $NEWSPEAK/platform/Eurasia/Actors.ns $NEWSPEAK/platform/Eurasia/Runtime.ns $P/Minitest.ns $P/JSTesting.ns $NEWSPEAK/EurasiaHostTesting.ns"
+JSMODULES="$P/Kernel.ns $P/platform/PrimordialSoup/Collections.ns $NEWSPEAK/platform/Eurasia/Actors.ns $NEWSPEAK/platform/Eurasia/Runtime.ns $EURASIA/kernel/tests/Minitest.ns $P/JSTesting.ns $NEWSPEAK/EurasiaHostTesting.ns"
 mkdir -p "$OUT/js"
 # shellcheck disable=SC2086
 "$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup" target/kerneltests/EurasiaPackager.vfuel --entry-in-kernel \
@@ -310,5 +310,5 @@ cp "$NEWSPEAK"/*.png "$OUT/"
 
 cp web/index.html web/eurasia.mjs "$WASM" target/genesis/base.eus "$OUT/"
 # psoup's page helpers (safeDownloadBlob), canonical in primordialsoup.
-cp "$PRIMORDIALSOUP/meta/custom-post.js" "$OUT/"
+cp "$EURASIA/web/custom-post.js" "$OUT/"
 echo "Web host: wasm32 output matches native. For a browser, serve $OUT and open index.html (?snapshot=counter/base.eus for CounterApp)."

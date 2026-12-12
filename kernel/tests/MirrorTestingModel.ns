@@ -1,0 +1,67 @@
+Newspeak3
+'Mirrors'
+class MirrorTestingModel new = (
+) (
+	public class Klass factory: arg = SuperKlass superFactory: arg (
+		|
+			public publicSlot = 1.
+			protectedSlot = 2.
+			defaultSlot = 3.
+			private privateSlot = 4.
+			mutableSlot ::= 5.
+			immutableSlot = 6.
+			uninitializedSlot
+		|
+	) (
+		class DefaultNestedClass new = (
+		) (
+		) : ()
+		public class Nested new = (
+		) (
+			nestedMethod = (
+			)
+		) : ()
+		private class PrivateNestedClass new = (
+		) (
+		) : ()
+		class ProtectedNestedClass new = (
+		) (
+		) : ()
+		public class PublicNestedClass new = (
+		) (
+		) : ()
+		>>> binaryMethod = (
+			(* lazy public lazyPublicSlot = 100 + defaultSlot.
+  lazy private lazyPrivateSlot = 200*privateSlot.
+  lazy lazyProtectedSlot ::= 300. *)
+			
+		)
+		defaultMethod = (
+		)
+		keyword: kw1 method: kw2 = (
+		)
+		private privateMethod = (
+		)
+		protectedMethod = (
+		)
+		public publicMethod = (
+		)
+	) : (
+		public classMethod = (
+		)
+	)
+	public class SuperKlass superFactory: arg = (
+		|
+			superSlot = arg.
+		|
+	) (
+		class SuperNestedClass new = (
+		) (
+		) : ()
+		superMethod = (
+		)
+	) : (
+		superClassMethod = (
+		)
+	)
+) : ()

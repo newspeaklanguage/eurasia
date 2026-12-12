@@ -49,7 +49,7 @@ python3 "$NEWSPEAK/tool/mirror-croquet-glue.py" --check --emit "$WEB/croquet-glu
 cp "$NEWSPEAK/out/croquet.min.js" web/croquet.html web/croquet-boot.js "$WEB/"
 cp web/ide.html web/viewer.html web/app.html web/timeline.html web/eurasia.mjs web/images.mjs web/replay.mjs web/replay-worker.mjs web/timeline.mjs target/wasm32-unknown-unknown/release/eurasia_web.wasm "$WEB/"
 # psoup's page helpers (safeDownloadBlob), canonical in primordialsoup.
-cp "$PRIMORDIALSOUP/meta/custom-post.js" "$WEB/"
+cp "$EURASIA/web/custom-post.js" "$WEB/"
 # The boot the viewer page uses, canonical in newspeak.
 cp "$NEWSPEAK/deploy-boot.js" "$WEB/"
 # The libraries (web/libs, laid out as served) and the images, all tracked.
@@ -71,7 +71,7 @@ if [ "${EURASIA_NO_OUT:-}" != 1 ]; then
   cp "$WEB/viewer/croquet.eus" "$NSOUT/viewer/"
   cp "$WEB/croquet-glue.js" web/croquet-boot.js "$NSOUT/"
   cp web/croquet.html "$NSOUT/eurasia-croquet.html"
-  cp web/eurasia.mjs web/images.mjs web/replay.mjs web/replay-worker.mjs web/timeline.mjs target/wasm32-unknown-unknown/release/eurasia_web.wasm "$PRIMORDIALSOUP/meta/custom-post.js" "$NSOUT/"
+  cp web/eurasia.mjs web/images.mjs web/replay.mjs web/replay-worker.mjs web/timeline.mjs target/wasm32-unknown-unknown/release/eurasia_web.wasm "$EURASIA/web/custom-post.js" "$NSOUT/"
   cp web/timeline.html "$NSOUT/eurasia-timeline.html"
   cp web/ide.html "$NSOUT/eurasia-ide.html"
   # The page of an application deployed from the IDE, which its bundle fetches beside it.

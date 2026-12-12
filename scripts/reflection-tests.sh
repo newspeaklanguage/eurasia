@@ -15,7 +15,7 @@ EURASIA=$(pwd)
 NEWSPEAK=${NEWSPEAK:-$EURASIA/../newspeak}
 PRIMORDIALSOUP=${PRIMORDIALSOUP:-$EURASIA/../primordialsoup}
 PSOUP=$PRIMORDIALSOUP/out/ReleaseX64/primordialsoup
-P=$PRIMORDIALSOUP/newspeak
+P=$NEWSPEAK  # the library sources (formerly primordialsoup/newspeak; PSOUP_RETIREMENT_PLAN_2026-12-11.md step 1)
 OUT=$EURASIA/target/reflection
 mkdir -p "$OUT"
 

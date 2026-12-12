@@ -27,25 +27,25 @@ EURASIA = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NEWSPEAK = os.environ.get("NEWSPEAK", os.path.join(EURASIA, "..", "newspeak"))
 PRIMORDIALSOUP = os.environ.get("PRIMORDIALSOUP", os.path.join(EURASIA, "..", "primordialsoup"))
 PSOUP = os.path.join(PRIMORDIALSOUP, "out", "ReleaseX64", "primordialsoup")
-P = os.path.join(PRIMORDIALSOUP, "newspeak")
+P = os.path.join(PRIMORDIALSOUP, "newspeak")  # only for building EurasiaPackager.vfuel on psoup (until stage 0)
 E = os.path.join(NEWSPEAK, "platform", "Eurasia")
 
 # The platform's modules (as scripts/reflection-tests.sh packages them): slot
 # name, file.
 PLATFORM = [
-    ("Kernel", os.path.join(P, "Kernel.ns")),
-    ("PrimordialSoupCollections", os.path.join(P, "platform", "PrimordialSoup", "Collections.ns")),
+    ("Kernel", os.path.join(NEWSPEAK, "Kernel.ns")),
+    ("PrimordialSoupCollections", os.path.join(NEWSPEAK, "platform", "PrimordialSoup", "Collections.ns")),
     ("Actors", os.path.join(E, "Actors.ns")),
     ("Runtime", os.path.join(E, "Runtime.ns")),
     ("Mirrors", os.path.join(E, "Mirrors.ns")),
     ("RuntimeWithMirrors", os.path.join(E, "RuntimeWithMirrors.ns")),
-    ("NewspeakASTs", os.path.join(P, "NewspeakASTs.ns")),
-    ("NewspeakPredictiveParsing", os.path.join(P, "NewspeakPredictiveParsing.ns")),
-    ("IntermediatesForPrimordialSoup", os.path.join(P, "IntermediatesForPrimordialSoup.ns")),
-    ("NewspeakCompilation", os.path.join(P, "NewspeakCompilation.ns")),
-    ("NewspeakBytecodeCompilation", os.path.join(P, "NewspeakBytecodeCompilation.ns")),
+    ("NewspeakASTs", os.path.join(NEWSPEAK, "NewspeakASTs.ns")),
+    ("NewspeakPredictiveParsing", os.path.join(NEWSPEAK, "NewspeakPredictiveParsing.ns")),
+    ("IntermediatesForPrimordialSoup", os.path.join(NEWSPEAK, "IntermediatesForPrimordialSoup.ns")),
+    ("NewspeakCompilation", os.path.join(NEWSPEAK, "NewspeakCompilation.ns")),
+    ("NewspeakBytecodeCompilation", os.path.join(NEWSPEAK, "NewspeakBytecodeCompilation.ns")),
     ("Newspeak2V5BytecodeCompilation", os.path.join(NEWSPEAK, "Newspeak2V5BytecodeCompilation.ns")),
-    ("MetadataParsing", os.path.join(P, "MetadataParsing.ns")),
+    ("MetadataParsing", os.path.join(NEWSPEAK, "MetadataParsing.ns")),
 ]
 
 

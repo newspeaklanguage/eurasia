@@ -55,7 +55,7 @@ cd "$(dirname "$0")/.."
 EURASIA=$(pwd)
 NEWSPEAK=${NEWSPEAK:-$EURASIA/../newspeak}
 PRIMORDIALSOUP=${PRIMORDIALSOUP:-$EURASIA/../primordialsoup}
-P=$PRIMORDIALSOUP/newspeak
+P=$NEWSPEAK  # the library sources (formerly primordialsoup/newspeak; PSOUP_RETIREMENT_PLAN_2026-12-11.md step 1)
 OUT=$EURASIA/target/replay
 mkdir -p "$OUT"
 for image in target/kerneltests/base.eus target/reflection/debugger/base.eus target/web/js/base.eus target/web/cbprobe/base.eus target/web/dropprobe/base.eus target/web/cycleprobe/base.eus; do
