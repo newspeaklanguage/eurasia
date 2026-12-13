@@ -15,7 +15,7 @@ OUT=$EURASIA/target/genesis
 mkdir -p "$OUT"
 # The application's modules: psoup's public kernel, collections and actors,
 # and the platform over them.
-MODULES="$NEWSPEAK/Kernel.ns $NEWSPEAK/platform/PrimordialSoup/Collections.ns $NEWSPEAK/platform/Eurasia/Actors.ns $NEWSPEAK/platform/Eurasia/Runtime.ns $NEWSPEAK/EurasiaValueProbe.ns $NEWSPEAK/EurasiaSpawnProbe.ns"
+MODULES="$NEWSPEAK/Kernel.ns $NEWSPEAK/Collections.ns $NEWSPEAK/platform/Eurasia/Actors.ns $NEWSPEAK/platform/Eurasia/Runtime.ns $NEWSPEAK/EurasiaValueProbe.ns $NEWSPEAK/EurasiaSpawnProbe.ns"
 
 PACKAGER=$EURASIA/scripts/packager.sh  # the packager, built from the current sources by stage 0 (stage0/README.md)
 

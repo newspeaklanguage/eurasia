@@ -17,7 +17,7 @@ mkdir -p "$OUT"
 
 PACKAGER=$EURASIA/scripts/packager.sh  # the packager, built from the current sources by stage 0 (stage0/README.md)
 echo "== packaging and genesis"
-MODULES="$P/Kernel.ns $P/platform/PrimordialSoup/Collections.ns $NEWSPEAK/platform/Eurasia/Actors.ns $NEWSPEAK/platform/Eurasia/Runtime.ns"
+MODULES="$P/Kernel.ns $P/Collections.ns $NEWSPEAK/platform/Eurasia/Actors.ns $NEWSPEAK/platform/Eurasia/Runtime.ns"
 for b in ClosureDefFibonacci ClosureFibonacci DeltaBlue MethodFibonacci NLRImmediate NLRLoop ParserCombinators Richards SlotRead SlotWrite Splay; do
   MODULES="$MODULES $P/$b.ns"
 done

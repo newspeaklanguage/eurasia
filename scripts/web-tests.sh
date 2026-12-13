@@ -91,7 +91,7 @@ P=$NEWSPEAK  # the library sources (formerly primordialsoup/newspeak; PSOUP_RETI
 mkdir -p "$OUT/gcprobe"
 "$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaCompiledGCProbe.ns" \
-  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$P/Kernel.ns" "$P/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/gcprobe/genesis.eus" > "$OUT/gcprobe/package.log"
 (cd "$OUT/gcprobe" && "$EURASIA/target/release/eurasia" genesis.eus base.eus > /dev/null)
 EURASIA_JIT=1 node web/run-node.mjs "$WASM" "$OUT/gcprobe/base.eus" > "$OUT/gcprobe/output.txt"
@@ -106,7 +106,7 @@ echo "== compiled code in a callback with a checkpoint pending (EurasiaCallbackS
 mkdir -p "$OUT/cbprobe"
 "$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaCallbackSafepointProbe.ns" \
-  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$P/Kernel.ns" "$P/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/cbprobe/genesis.eus" > "$OUT/cbprobe/package.log"
 (cd "$OUT/cbprobe" && "$EURASIA/target/release/eurasia" genesis.eus base.eus > /dev/null)
 EURASIA_JIT=1 node web/run-node.mjs "$WASM" "$OUT/cbprobe/base.eus" > "$OUT/cbprobe/output.txt" 2>&1 || true
@@ -123,7 +123,7 @@ echo "== bytes in bulk between ByteArrays and the host (EurasiaByteCopyProbe)"
 mkdir -p "$OUT/bytesprobe"
 "$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaByteCopyProbe.ns" \
-  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$P/Kernel.ns" "$P/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/bytesprobe/genesis.eus" > "$OUT/bytesprobe/package.log"
 (cd "$OUT/bytesprobe" && "$EURASIA/target/release/eurasia" genesis.eus base.eus > /dev/null)
 node web/run-node.mjs "$WASM" "$OUT/bytesprobe/base.eus" > "$OUT/bytesprobe/output.txt" 2>&1 || true
@@ -152,7 +152,7 @@ echo "== a host call's values across a collection in a callback (EurasiaInFlight
 mkdir -p "$OUT/inflightprobe"
 "$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaInFlightGCProbe.ns" \
-  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$P/Kernel.ns" "$P/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/inflightprobe/genesis.eus" > "$OUT/inflightprobe/package.log"
 (cd "$OUT/inflightprobe" && "$EURASIA/target/release/eurasia" genesis.eus base.eus > /dev/null)
 node web/run-node.mjs "$WASM" "$OUT/inflightprobe/base.eus" > "$OUT/inflightprobe/output.txt" 2>&1 || true
@@ -168,7 +168,7 @@ echo "== memory exhausted, cleanly (EurasiaExpatRetentionProbe)"
 mkdir -p "$OUT/oomprobe"
 "$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaExpatRetentionProbe.ns" \
-  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$P/Kernel.ns" "$P/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/oomprobe/genesis.eus" > "$OUT/oomprobe/package.log"
 (cd "$OUT/oomprobe" && "$EURASIA/target/release/eurasia" genesis.eus base.eus > /dev/null)
 EURASIA_JIT=1 node web/run-node.mjs "$WASM" "$OUT/oomprobe/base.eus" > "$OUT/oomprobe/output.txt" 2>&1 || true
@@ -186,7 +186,7 @@ echo "== host objects released (EurasiaHostReleaseProbe)"
 mkdir -p "$OUT/releaseprobe"
 "$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaHostReleaseProbe.ns" \
-  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$P/Kernel.ns" "$P/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/releaseprobe/genesis.eus" > "$OUT/releaseprobe/package.log"
 (cd "$OUT/releaseprobe" && "$EURASIA/target/release/eurasia" genesis.eus base.eus > /dev/null)
 EURASIA_WEB_STATS=1 node web/run-node.mjs "$WASM" "$OUT/releaseprobe/base.eus" > "$OUT/releaseprobe/output.txt" 2>&1 || true
@@ -207,7 +207,7 @@ echo "== released expats let go (EurasiaExpatReleaseProbe)"
 mkdir -p "$OUT/expatprobe"
 "$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaExpatReleaseProbe.ns" \
-  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$P/Kernel.ns" "$P/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/expatprobe/genesis.eus" > "$OUT/expatprobe/package.log"
 (cd "$OUT/expatprobe" && "$EURASIA/target/release/eurasia" genesis.eus base.eus > /dev/null)
 node web/run-node.mjs "$WASM" "$OUT/expatprobe/base.eus" > "$OUT/expatprobe/output.txt" 2>&1 || true
@@ -224,7 +224,7 @@ echo "== dropped expats let go (EurasiaExpatDropProbe)"
 mkdir -p "$OUT/dropprobe"
 "$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaExpatDropProbe.ns" \
-  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$P/Kernel.ns" "$P/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/dropprobe/genesis.eus" > "$OUT/dropprobe/package.log"
 (cd "$OUT/dropprobe" && "$EURASIA/target/release/eurasia" genesis.eus base.eus > /dev/null)
 for jit in 0 1; do
@@ -250,7 +250,7 @@ echo "== cycles through the host are collected (EurasiaExpatCycleProbe)"
 mkdir -p "$OUT/cycleprobe"
 "$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaExpatCycleProbe.ns" \
-  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$P/Kernel.ns" "$P/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/cycleprobe/genesis.eus" > "$OUT/cycleprobe/package.log"
 (cd "$OUT/cycleprobe" && "$EURASIA/target/release/eurasia" genesis.eus base.eus > /dev/null)
 CYCLED='markers kept: 1
@@ -278,7 +278,7 @@ echo "== the JS FFI and callbacks: JSTesting and EurasiaHostTesting on wasm"
 # they are not in the differential kernel tests: the kernel test runner is
 # packaged with JSTesting and EurasiaHostTesting (callbacks), and every JS test must succeed on wasm except
 # those docs/EXPECTED_DIFFERENCES.md lists under "JS tests on wasm".
-JSMODULES="$P/Kernel.ns $P/platform/PrimordialSoup/Collections.ns $NEWSPEAK/platform/Eurasia/Actors.ns $NEWSPEAK/platform/Eurasia/Runtime.ns $EURASIA/kernel/tests/Minitest.ns $P/JSTesting.ns $NEWSPEAK/EurasiaHostTesting.ns"
+JSMODULES="$P/Kernel.ns $P/Collections.ns $NEWSPEAK/platform/Eurasia/Actors.ns $NEWSPEAK/platform/Eurasia/Runtime.ns $EURASIA/kernel/tests/Minitest.ns $P/JSTesting.ns $NEWSPEAK/EurasiaHostTesting.ns"
 mkdir -p "$OUT/js"
 # shellcheck disable=SC2086
 "$PACKAGER" --entry-in-kernel \
@@ -298,7 +298,7 @@ fi
 echo "== CounterApp: packaged with Hopscotch, genesis on the command line"
 # Hopscotch needs a DOM, so CounterApp runs only in a browser: open
 # index.html?snapshot=counter/base.eus from a server for target/web.
-COUNTERMODULES="$P/Kernel.ns $P/platform/PrimordialSoup/Collections.ns $NEWSPEAK/platform/Eurasia/Actors.ns $NEWSPEAK/platform/Eurasia/Runtime.ns $NEWSPEAK/Ducts.ns $NEWSPEAK/GraphicsForHTML5.ns $NEWSPEAK/FontsForHTML5.ns $NEWSPEAK/TextModule.ns $NEWSPEAK/HopscotchForHTML5.ns $NEWSPEAK/VoiceController.ns $NEWSPEAK/AIAccess.ns $P/JSON.ns $NEWSPEAK/EmmanuelHTMLPresenters.ns $NEWSPEAK/AmpleforthEditor.ns $NEWSPEAK/platform/Eurasia/WebRuntime.ns $NEWSPEAK/CounterUI.ns"
+COUNTERMODULES="$P/Kernel.ns $P/Collections.ns $NEWSPEAK/platform/Eurasia/Actors.ns $NEWSPEAK/platform/Eurasia/Runtime.ns $NEWSPEAK/Ducts.ns $NEWSPEAK/GraphicsForHTML5.ns $NEWSPEAK/FontsForHTML5.ns $NEWSPEAK/TextModule.ns $NEWSPEAK/HopscotchForHTML5.ns $NEWSPEAK/VoiceController.ns $NEWSPEAK/AIAccess.ns $P/JSON.ns $NEWSPEAK/EmmanuelHTMLPresenters.ns $NEWSPEAK/AmpleforthEditor.ns $NEWSPEAK/platform/Eurasia/WebRuntime.ns $NEWSPEAK/CounterUI.ns"
 mkdir -p "$OUT/counter"
 # shellcheck disable=SC2086
 "$PACKAGER" \

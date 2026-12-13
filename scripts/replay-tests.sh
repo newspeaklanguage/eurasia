@@ -155,7 +155,7 @@ echo "== a checkpoint restored into a new host"
 mkdir -p "$OUT/restore"
 "$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaRestoreProbe.ns" \
-  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$P/Kernel.ns" "$P/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/restore/genesis.eus" > "$OUT/restore/package.log"
 (cd "$OUT/restore" && "$E" genesis.eus base.eus)
 EURASIA_RECORD="$OUT/restore/session.log" node web/run-node.mjs "$WASM" "$OUT/restore/base.eus" > "$OUT/restore/recorded.txt"
@@ -172,7 +172,7 @@ rm -rf "$OUT/save"
 mkdir -p "$OUT/save"
 "$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaSaveImageProbe.ns" \
-  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$P/Kernel.ns" "$P/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/save/genesis.eus" > "$OUT/save/package.log"
 (cd "$OUT/save" && "$E" genesis.eus base.eus && "$E" base.eus > saving.txt && [ -f saved.eus ] && "$E" saved.eus > restored.txt) \
   || { echo "the saved image was not saved, or does not run"; exit 1; }
@@ -185,7 +185,7 @@ rm -rf "$OUT/clock"
 mkdir -p "$OUT/clock"
 "$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaClockProbe.ns" \
-  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$P/Kernel.ns" "$P/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/clock/genesis.eus" > "$OUT/clock/package.log"
 (cd "$OUT/clock" && "$E" genesis.eus base.eus && "$E" base.eus > saving.txt && [ -f clock.eus ] && "$E" clock.eus > restored.txt) \
   || { echo "the clock probe's image was not saved, or does not run"; exit 1; }
@@ -243,7 +243,7 @@ rm -rf "$OUT/stop"
 mkdir -p "$OUT/stop"
 "$PACKAGER" --entry-in-kernel \
   "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaStopProbe.ns" \
-  "$P/Kernel.ns" "$P/platform/PrimordialSoup/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$P/Kernel.ns" "$P/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
   "$OUT/stop/genesis.eus" > "$OUT/stop/package.log"
 S=$OUT/stop
 (cd "$S" && "$E" genesis.eus base.eus && "$E" --record stop.log base.eus > recorded.txt) || { echo "the stop probe did not record"; exit 1; }

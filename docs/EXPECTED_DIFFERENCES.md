@@ -44,7 +44,8 @@ Node. psoup's native VM cannot run them (a failing JS primitive halts it),
 so they are not compared with psoup: every JS test must succeed, except
 those listed here as `- `JSTests>>selector`: reason`.
 
-- `JSTests>>testRawPushRejectsNonBilingualReceiver`: the test checks that passing a non-bilingual object to JavaScript raises an Error whose text mentions `rawPush:`, the name of psoup's internal marshalling primitive. Eurasia refuses the argument too, but as a native failure of the operation: `AlienCall failed: wrongKind 2` (operation list, section 10).
+None now: `testRawPushRejectsNonBilingualReceiver`, which asserted psoup's
+bridge (`rawPush:`), was deleted with psoup (newspeak 42e75dc1).
 
 ## Semantic and representation differences
 

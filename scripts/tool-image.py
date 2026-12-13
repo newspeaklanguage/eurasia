@@ -57,14 +57,14 @@ PACKAGER = os.path.join(E, "EurasiaPackager.ns")
 # name, file.
 PLATFORM = [
     ("Kernel", os.path.join(NEWSPEAK, "Kernel.ns")),
-    ("PrimordialSoupCollections", os.path.join(NEWSPEAK, "platform", "PrimordialSoup", "Collections.ns")),
+    ("Collections", os.path.join(NEWSPEAK, "Collections.ns")),
     ("Actors", os.path.join(E, "Actors.ns")),
     ("Runtime", os.path.join(E, "Runtime.ns")),
     ("Mirrors", os.path.join(E, "Mirrors.ns")),
     ("RuntimeWithMirrors", os.path.join(E, "RuntimeWithMirrors.ns")),
     ("NewspeakASTs", os.path.join(NEWSPEAK, "NewspeakASTs.ns")),
     ("NewspeakPredictiveParsing", os.path.join(NEWSPEAK, "NewspeakPredictiveParsing.ns")),
-    ("IntermediatesForPrimordialSoup", os.path.join(NEWSPEAK, "IntermediatesForPrimordialSoup.ns")),
+    ("Intermediates", os.path.join(NEWSPEAK, "Intermediates.ns")),
     ("NewspeakCompilation", os.path.join(NEWSPEAK, "NewspeakCompilation.ns")),
     ("NewspeakBytecodeCompilation", os.path.join(NEWSPEAK, "NewspeakBytecodeCompilation.ns")),
     ("Newspeak2V5BytecodeCompilation", os.path.join(NEWSPEAK, "Newspeak2V5BytecodeCompilation.ns")),
@@ -102,12 +102,12 @@ class EurasiaTool usingPlatform: platform = (
 	public platformOver: internalKernel = (
 		| base |
 		base:: (Runtime kernel: Kernel
-			collections: PrimordialSoupCollections
+			collections: Collections
 			actors: Actors) Platform internalKernel: internalKernel.
 		^(RuntimeWithMirrors mirrors: Mirrors
 			asts: NewspeakASTs
 			parsing: NewspeakPredictiveParsing
-			intermediates: IntermediatesForPrimordialSoup
+			intermediates: Intermediates
 			compilation: (Newspeak2V5BytecodeCompilation mixinApply: (NewspeakBytecodeCompilation mixinApply: NewspeakCompilation))
 			metadataParsing: MetadataParsing) Platform over: base
 			internalKernel: internalKernel
