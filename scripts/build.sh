@@ -15,7 +15,6 @@ set -eu
 cd "$(dirname "$0")/.."
 EURASIA=$(pwd)
 NEWSPEAK=$(cd "${NEWSPEAK:-$EURASIA/../newspeak}" && pwd)
-PRIMORDIALSOUP=$(cd "${PRIMORDIALSOUP:-$EURASIA/../primordialsoup}" && pwd)
 OUT=$EURASIA/target/build
 STAGE=$EURASIA/target/build-stage
 WASM=$EURASIA/target/wasm32-unknown-unknown/release/eurasia_web.wasm
@@ -57,7 +56,7 @@ NSEOF
 echo "== packaging"
 rm -f "$OUT"/*.genesis.eus
 EURASIA_JIT=1 node web/run-node.mjs "$WASM" "$STAGE/base.eus" \
-  "$NEWSPEAK" "$PRIMORDIALSOUP" "$EURASIA" "$OUT/BuildInfo.ns" "$OUT" "$@" | tee "$OUT/build.log"
+  "$NEWSPEAK" "$EURASIA" "$OUT/BuildInfo.ns" "$OUT" "$@" | tee "$OUT/build.log"
 ls "$OUT"/*.genesis.eus > /dev/null 2>&1 || { echo "nothing was packaged; see $OUT/build.log"; exit 1; }
 
 echo "== genesis"

@@ -8,16 +8,18 @@ or a tool installed as described.
 
 ## Checkouts
 
-Three git checkouts, side by side:
+Two git checkouts, side by side:
 
 ```
 eurasia/          https://github.com/newspeaklanguage/eurasia
 newspeak/         https://github.com/newspeaklanguage/newspeak
-primordialsoup/   https://github.com/newspeaklanguage/primordialsoup (until stage 0; see below)
 ```
 
-Elsewhere, set `NEWSPEAK` and `PRIMORDIALSOUP` to their directories; every
-script reads them.
+Elsewhere, set `NEWSPEAK` to its directory; every script reads it. The
+primordialsoup checkout is no longer needed: psoup was retired on 2026-12-12
+(`newspeak/PSOUP_RETIREMENT_PLAN_2026-12-11.md`). For the Croquet pages,
+`scripts/ide.sh` also reads the Croquet fork's build
+(`croquet/packages/croquet/pub/croquet.min.js` beside these, or `CROQUET`).
 
 ## Tools
 
@@ -29,23 +31,14 @@ script reads them.
 - **python3**: the scripts that generate entries and natives tables.
 - **git**: the build stamps each image with the checkouts' commits.
 
-### psoup, until stage 0
+### Stage 0
 
 The build's own tool image (EurasiaBuild, which compiles and packages the
-applications on Eurasia) is still made on psoup, by `scripts/tool-image.py`.
-That needs, in the primordialsoup checkout:
-
-- `out/ReleaseX64/primordialsoup`, the native psoup VM, and
-- `out/snapshots/WebCompiler.vfuel`,
-
-both made by its `./build` (a C++ compiler and SCons; see
-`primordialsoup/docs/building.md`). On Apple Silicon the x86-64 binary runs
-under Rosetta. Emscripten is *not* needed: nothing here uses psoup's wasm
-build.
-
-Stage 0 (`newspeak/EURASIA_BUILD_AND_DEPLOY_DESIGN_2026-11-21.md`, section
-3.3) checks in a build image so that psoup is no longer needed; this section
-goes away then.
+applications on Eurasia) is made by `scripts/tool-image.py` with the packager
+that `stage0/` holds, a Eurasia image checked into git
+(`newspeak/EURASIA_BUILD_AND_DEPLOY_DESIGN_2026-11-21.md`, section 3.3;
+`stage0/README.md`). There is no bootstrap from nothing: a new stage 0 is made
+by the previous one.
 
 ## Building
 

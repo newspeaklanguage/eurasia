@@ -46,8 +46,7 @@ OUTDIR=$(cd "$1" && pwd)
 cd "$(dirname "$0")/.."
 EURASIA=$(pwd)
 NEWSPEAK=$(cd "${NEWSPEAK:-$EURASIA/../newspeak}" && pwd)
-PRIMORDIALSOUP=$(cd "${PRIMORDIALSOUP:-$EURASIA/../primordialsoup}" && pwd)
-export NEWSPEAK PRIMORDIALSOUP
+export NEWSPEAK
 
 echo "== built from source (scripts/build.sh $APPS)"
 # shellcheck disable=SC2086

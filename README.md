@@ -82,8 +82,7 @@ and packager, and differential tests against psoup
 
 Copyright 2026-2027, Gilad Bracha. Eurasia is licensed under the same
 BSD-style license as the Primordial Soup VM; see [LICENSE](LICENSE). It is a
-new implementation and contains no psoup VM code. The kernel, actors and
-mirrors fork scripts (`kernel/fork-kernel.py`, `kernel/fork-actors.py`,
-`kernel/fork-mirrors.py`) contain excerpts
-of psoup's Newspeak sources, which are under the Apache License 2.0; the
-LICENSE file acknowledges them.
+new implementation and contains no psoup VM code. Its kernel, actors and
+mirrors modules were derived from psoup's Newspeak sources, and kernel/tests/
+holds psoup's test framework and four of its suites; those are under the
+Apache License 2.0, and the LICENSE file acknowledges them.

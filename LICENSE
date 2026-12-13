@@ -31,14 +31,18 @@ Eurasia is a new implementation, written in Rust; it contains no code from
 the Primordial Soup VM (psoup). Where it matches psoup's behaviour, it was
 written to match, not copied.
 
-The exception is the kernel, actors and mirrors forks. kernel/fork-kernel.py,
-kernel/fork-actors.py and kernel/fork-mirrors.py derive Eurasia's kernel,
-actors and mirrors modules from psoup's Newspeak sources,
+The exception is the kernel, actors and mirrors forks, and the kernel test
+suites. Eurasia's kernel, actors and mirrors modules (newspeak/platform/
+Eurasia/InternalKernel.ns, Actors.ns and Mirrors.ns, in the newspeak
+repository) were derived from psoup's Newspeak sources,
 KernelForPrimordialSoup.ns, ActorsForPrimordialSoup.ns and
-MirrorsForPrimordialSoup.ns. To do that, they contain excerpts of those files
-verbatim (the text each edit matches) and in edited form (its
-replacement), and their output is a derivative of those files. That
-material is covered by psoup's license for its Newspeak sources:
+MirrorsForPrimordialSoup.ns, by fork scripts (kernel/fork-kernel.py,
+kernel/fork-actors.py and kernel/fork-mirrors.py) that this repository held
+until psoup was retired (2026-12-12). Those modules, and the images built
+from them (stage0/ among them), are a derivative of those files; the scripts,
+in this repository's history, contain excerpts of them. kernel/tests/ holds
+psoup's Minitest and four of its test suites, in edited form. That material
+is covered by psoup's license for its Newspeak sources:
 
     Copyright 2008, the Newspeak project authors.
 
@@ -54,5 +58,4 @@ material is covered by psoup's license for its Newspeak sources:
     See the License for the specific language governing permissions and
     limitations under the License.
 
-The scripts also read psoup's sources and test suites at build and test
-time; those are not part of this repository.
+Nothing in this repository reads psoup's sources any longer.

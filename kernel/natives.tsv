@@ -130,7 +130,7 @@ VMMirror	instance	writeBytes:toFile:	VmWriteFile	91
 VMMirror	instance	readFile:	VmReadFile	92
 VMMirror	instance	setRole:to:	VmSetRole	93
 # The actors module (newspeak/platform/Eurasia/Actors.ns, derived from psoup's by
-# kernel/fork-actors.py): the genesis packager installs these natives on its
+# a fork script, since retired): the genesis packager installs these natives on its
 # methods by class name, as psoup's primitives were.
 Actors	instance	classOf:	VmClassOf	113
 Actors	instance	currentMonotonicNanos	VmMonotonicNanos	121
@@ -168,7 +168,7 @@ Method	instance	header:	MethodHeaderPut	150
 Method	instance	bytecode	MethodBytecode	151
 Method	instance	bytecode:	MethodBytecodePut	152
 # The mirrors module (newspeak/platform/Eurasia/Mirrors.ns, derived from psoup's by
-# kernel/fork-mirrors.py): its primitive methods.
+# a fork script, since retired): its primitive methods.
 Mirrors	instance	allInstancesOf:	VmAllInstancesOf	153
 Mirrors	instance	allocate:	VmInstantiate	116
 Mirrors	instance	classOf:	VmClassOf	113
