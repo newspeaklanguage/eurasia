@@ -112,6 +112,7 @@ VMMirror	instance	object:perform:with:	VmPerformWith	119
 VMMirror	instance	garbageCollect	VmGarbageCollect	120
 VMMirror	instance	monotonicNanos	VmMonotonicNanos	121
 VMMirror	instance	applyMixin:superclass:enclosingObject:	VmApplyMixin	122
+VMMirror	instance	run:on:withArguments:	VmRunMethod	186
 VMMirror	instance	isValue:	VmIsValue	125
 VMMirror	instance	clone:	VmClone	126
 VMMirror	instance	newActor	VmNewActor	127
