@@ -217,6 +217,7 @@ Mirrors	instance	currentMessageLoop	VmCurrentMessageLoop	131
 Mirrors	instance	isSimulationRoot:	VmIsSimulationRoot	169
 Mirrors	instance	markSimulationRoot:	VmMarkSimulationRoot	168
 Mirrors	instance	runNative:receiver:arguments:	VmRunNative	172
+Mirrors	instance	runMethod:receiver:arguments:	VmRunMethod	186
 Mirrors	instance	clone:	VmClone	126
 Mirrors	instance	genesisImageFrom:replacing:keepingSources:	VmGenesisImage	180
 Mirrors	instance	deliverImage:named:	VmDeliverImage	181
