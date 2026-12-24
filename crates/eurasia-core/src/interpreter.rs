@@ -470,6 +470,13 @@ pub struct Vm {
     in_flight: Vec<Value>,
     /// Callbacks now running, nested.
     callback_depth: usize,
+    /// The code the program exited with (`vm exit:`) within a callback. The
+    /// callback cannot answer the run's completion, for the host called it:
+    /// it answers the host `undefined`, as every callback after it does
+    /// without running, and the run is over when the VM is next asked to go
+    /// on, or, for a callback within a turn, when the host operation that
+    /// made it returns (as Eastasia does).
+    exited: Option<i32>,
     /// Whether the innermost callback runs with no turn under it (see
     /// [`Vm::run_callback_frames`]).
     callback_idle: bool,
@@ -596,6 +603,7 @@ impl Vm {
             expats: Vec::new(),
             in_flight: Vec::new(),
             callback_depth: 0,
+            exited: None,
             callback_idle: false,
             program_version: 0,
             checkpoint_every: 0,
@@ -1209,6 +1217,9 @@ impl Vm {
             // Time goes on from the last reading the image had seen.
             self.clock.restart(host.monotonic_nanos());
         }
+        if let Some(code) = self.exited {
+            return Ok(Completion::Exited(code));
+        }
         if self.frames.is_empty()
             && let Some(done) = self.next_turn(host)?
         {
@@ -1518,6 +1529,9 @@ impl Vm {
     /// Continues a run that answered [`Completion::Waiting`], once the time
     /// it named has come (a host that does not block calls it from a timer).
     pub fn resume(&mut self, host: &mut dyn Host) -> Result<Completion, VmError> {
+        if let Some(code) = self.exited {
+            return Ok(Completion::Exited(code));
+        }
         // Idle: a checkpoint due since an idle callback is taken here.
         if self.checkpoint_due() {
             self.take_checkpoint(host);
@@ -2684,6 +2698,11 @@ impl Vm {
                 let receiver = held[0];
                 let args = held[1..1 + args.len()].to_vec();
                 let answer = answer.map(|_| held[held.len() - 1]);
+                // A callback within the operation exited: the run ends
+                // here, whatever the operation answered.
+                if let Some(code) = self.exited {
+                    return Ok(Some(Completion::Exited(code)));
+                }
                 match result {
                     Ok(v) => {
                         let v = match answer {
@@ -3668,6 +3687,9 @@ impl Vm {
     /// earliest timer, after waiting for it, with `messageLoop
     /// dispatchMessage: nil port: nil`. With neither, the run is over.
     fn next_turn(&mut self, host: &mut dyn Host) -> Result<Option<Completion>, VmError> {
+        if let Some(code) = self.exited {
+            return Ok(Some(Completion::Exited(code)));
+        }
         let n = self.actors.len();
         for k in 1..=n {
             let a = (self.current + k) % n;
@@ -4221,8 +4243,8 @@ impl Vm {
         let base = self.frames.len();
         self.stack.push(closure);
         self.stack.push(arguments);
-        if self.activate(method, 1, host)?.is_some() {
-            return Err(VmError::Malformed("a callback exited"));
+        if let Some(done) = self.activate(method, 1, host)? {
+            return Err(self.callback_ended(done));
         }
         // A callback with no turn under it (an event from the page while
         // the VM is idle) runs as a turn does: the fast loop, compiled code
@@ -4259,8 +4281,8 @@ impl Vm {
                 if self.gc_due() {
                     self.scheduled_collection(host);
                 }
-                if let Step::Done(_) = self.step(host)? {
-                    return Err(VmError::Malformed("a callback exited"));
+                if let Step::Done(done) = self.step(host)? {
+                    return Err(self.callback_ended(done));
                 }
                 continue;
             }
@@ -4287,8 +4309,8 @@ impl Vm {
                     if status == crate::compiler::STOP {
                         match self.jit_stop.take() {
                             Some(Err(e)) => return Err(e),
-                            Some(Ok(Some(_))) => {
-                                return Err(VmError::Malformed("a callback exited"));
+                            Some(Ok(Some(done))) => {
+                                return Err(self.callback_ended(done));
                             }
                             _ => {}
                         }
@@ -4296,11 +4318,20 @@ impl Vm {
                     continue;
                 }
             }
-            if let Step::Done(_) = self.run_simple(host)? {
-                return Err(VmError::Malformed("a callback exited"));
+            if let Step::Done(done) = self.run_simple(host)? {
+                return Err(self.callback_ended(done));
             }
         }
         Ok(())
+    }
+
+    /// A callback's frames ended the run instead of returning: `vm exit:`
+    /// is remembered ([`Vm::exited`]). Answers the callback's failure.
+    fn callback_ended(&mut self, done: Completion) -> VmError {
+        if let Completion::Exited(code) = done {
+            self.exited = Some(code);
+        }
+        VmError::Malformed("a callback exited")
     }
 
     /// Whether the loop running now may enter compiled code: compilation on,
@@ -6566,6 +6597,10 @@ impl HostCallbacks for Vm {
                 "callbacks nested too deeply (exhausted: nesting)",
             )));
         }
+        // The program exited in a callback: no more of it runs.
+        if self.exited.is_some() {
+            return Ok(HostValue::Undefined);
+        }
         let in_turn = !self.frames.is_empty();
         let space = Space::Actor(owner);
         let arity = self
@@ -6597,6 +6632,9 @@ impl HostCallbacks for Vm {
         self.callback_depth += 1;
         let outcome = self.run_callback(closure, arguments, host);
         self.callback_depth -= 1;
+        if self.exited.is_some() {
+            return Ok(HostValue::Undefined);
+        }
         if !in_turn {
             self.actors[owner as usize].poked = true;
         }
