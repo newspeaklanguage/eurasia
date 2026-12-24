@@ -9,7 +9,8 @@
 # the kernel tests with every method compiled must have the same outcomes,
 # and compiled code must not go on after a collection
 # (EurasiaCompiledGCProbe) nor trap in a callback with a checkpoint pending
-# (EurasiaCallbackSafepointProbe); STRESS=1 adds the kernel tests compiled under GC
+# (EurasiaCallbackSafepointProbe), and vm exit: in a callback must end the run
+# (EurasiaExitProbe); STRESS=1 adds the kernel tests compiled under GC
 # stress.
 # Run genesis.sh and kernel-tests.sh first. Also copies the build and the base
 # image into target/web/ beside the page, for a browser (web/index.html).
@@ -113,6 +114,29 @@ EURASIA_JIT=1 node web/run-node.mjs "$WASM" "$OUT/cbprobe/base.eus" > "$OUT/cbpr
 cat "$OUT/cbprobe/output.txt"
 grep -qx "sends in a callback with a checkpoint pending: 3000000 sends, sum 9000003" "$OUT/cbprobe/output.txt" \
   || { echo "compiled code in a callback with a checkpoint pending did not run to its end"; exit 1; }
+
+echo "== vm exit: in a callback (EurasiaExitProbe)"
+# An exit inside a block the host calls ends the run with its code, as on
+# Eastasia: a host timer's block with the VM idle exits with 4; a block a
+# host operation calls within a turn exits with 5, and the turn does not go
+# on. Pending timers, Newspeak's and the host's, must not run after it.
+# Before, the exit failed with "a callback exited" and the program went on.
+mkdir -p "$OUT/exitprobe"
+"$PACKAGER" --entry-in-kernel \
+  "$NEWSPEAK/platform/Eurasia/InternalKernel.ns" kernel/natives.tsv "$NEWSPEAK/EurasiaExitProbe.ns" \
+  "$P/Kernel.ns" "$P/Collections.ns" "$NEWSPEAK/platform/Eurasia/Actors.ns" "$NEWSPEAK/platform/Eurasia/Runtime.ns" \
+  "$OUT/exitprobe/genesis.eus" > "$OUT/exitprobe/package.log"
+(cd "$OUT/exitprobe" && "$EURASIA/target/release/eurasia" genesis.eus base.eus > /dev/null)
+for jit in 0 1; do
+  for case in callback:4 nested:5; do
+    kind=${case%:*}; code=${case#*:}
+    status=0
+    EURASIA_JIT=$jit node web/run-node.mjs "$WASM" "$OUT/exitprobe/base.eus" "$kind" > "$OUT/exitprobe/$kind-$jit.txt" 2>&1 || status=$?
+    cat "$OUT/exitprobe/$kind-$jit.txt"
+    [ "$status" = "$code" ] && [ "$(cat "$OUT/exitprobe/$kind-$jit.txt")" = "exiting with $code" ] \
+      || { echo "vm exit: in a callback ($kind, EURASIA_JIT=$jit) did not end the run with $code (status $status)"; exit 1; }
+  done
+done
 
 echo "== bytes in bulk between ByteArrays and the host (EurasiaByteCopyProbe)"
 # Native 185: a ByteArray crosses to the host as a new Uint8Array with a
