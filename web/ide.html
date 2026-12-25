@@ -202,7 +202,12 @@ body { margin: 0; background: #fff; }
       onSaveImage: (name, bytes) => {
         images.store(name, bytes).catch((e) => {
           console.error('eurasia: the image was not saved:', e);
-          alert(`The image ${name} was not saved: ${e.message}`);
+          // A message on the page until it is clicked, not a modal dialog.
+          const said = document.createElement('div');
+          said.textContent = `The image ${name} was not saved: ${e.message} (Click to dismiss.)`;
+          said.style.cssText = 'position: fixed; bottom: 0; left: 0; right: 0; z-index: 100; padding: 8px; background: #fff2bf';
+          said.onclick = () => said.remove();
+          document.body.append(said);
         });
       },
     });
