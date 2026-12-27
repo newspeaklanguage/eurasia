@@ -51,6 +51,8 @@ try {
     // expats reach are never held weakly, or without one of the safeguards
     // (the controls of EurasiaExpatCycleProbe).
     hostHeld: process.env.EURASIA_HOST_HELD ?? 'on',
+    // The command line, not a page.
+    system: 'Unix',
     // Arguments after the snapshot are the program's.
     args: process.argv.slice(4),
     onStart: (c) => { controls = c; },
